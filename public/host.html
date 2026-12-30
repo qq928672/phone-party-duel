@@ -37,10 +37,12 @@
 <main id="lobby">
   <section class="join">
     <h1>單挑場</h1>
-    <p>單人:一支手機掃碼,選電腦對手。<br>雙人:兩支手機都掃碼。</p>
-    <div id="qr"></div>
-    <div id="code" aria-label="房間代碼">····</div>
-    <div id="url">連線中…</div>
+    <p>單人:掃碼後選電腦對手<br>雙人:兩支手機都掃碼</p>
+    <div class="scan">
+      <div id="qr"></div>
+      <div class="room"><span>房間代碼</span><b id="code">····</b></div>
+      <div id="url">連線中…</div>
+    </div>
     <div class="tools">
       <button type="button" id="sound">開啟聲音</button>
       <button type="button" id="full">全螢幕</button>

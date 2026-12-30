@@ -25,7 +25,7 @@ const net = connect({
     if (msg.t === 'created') {
       sessionStorage.setItem(KEY, JSON.stringify({ code: msg.code, token: msg.token }));
       $('#code').textContent = msg.code;
-      $('#url').textContent = msg.playUrl.replace(/^http:\/\//, '');
+      showUrl(msg.playUrl);
       $('#qr').innerHTML = msg.qrSvg; // 由伺服器產生的 SVG,不含使用者輸入的文字
       msg.players.forEach((p, slot) => {
         if (p) match.setPlayer(slot, p.name, p.connected);
@@ -44,6 +44,13 @@ const net = connect({
     pushState(); // 不等下一次重繪:分頁在背景時瀏覽器不會重繪
   },
 });
+
+/** 網址只在網域的點和斜線前換行,不會斷在字中間;IP 位址不拆。 */
+function showUrl(url) {
+  const { host, pathname } = new URL(url), dot = /[a-z]/i.test(host) ? host.indexOf('.') : -1;
+  const parts = dot > 0 ? [host.slice(0, dot), host.slice(dot) + pathname] : [host, pathname];
+  $('#url').replaceChildren(...parts.map((text) => Object.assign(document.createElement('span'), { textContent: text })));
+}
 
 function pushState() {
   for (const slot of [0, 1]) {
