@@ -30,6 +30,7 @@ const TYPES = {
   '.ogg': 'audio/ogg',
   '.jpg': 'image/jpeg',
   '.hdr': 'application/octet-stream',
+  '.bin': 'application/octet-stream',
 };
 
 function send(ws, msg) {

@@ -144,6 +144,7 @@ function render() {
 for (const b of document.querySelectorAll('#games button')) b.onclick = () => send({ k: 'pick', game: b.dataset.game });
 for (const b of document.querySelectorAll('#cpu button')) b.onclick = () => send({ k: 'cpu', level: b.dataset.level });
 $('#ready').onclick = () => {
+  if (!state) return; // 還沒收到大螢幕的現況,不知道要練哪一項
   buzz(20);
   if (state && !state.ready && !learned.has(state.game)) startPractice(true);
   else send({ k: 'ready', on: !state?.ready });

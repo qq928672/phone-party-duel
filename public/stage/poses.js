@@ -3,7 +3,7 @@
 //  az,bz 兩腳左右  p* 拍面朝向  look 轉頭  sn,sf 近/遠側聳肩
 //  n* 近側手(持拍手/前手)  f* 遠側手  g* 球拍方向  e* 近側手肘朝向  a* 近側腳踝  b* 遠側腳踝
 // 動作依據:逐格看側面慢動作影片(桌球正手拉球與攻球、羽球跳殺、拳擊直拳與上勾拳),再照著姿勢重做。
-import { MOVES } from '../games/boxing.js';
+import { CLIPS, sample } from './clips.js';
 
 export const SWING = 0.42; // 擊球到收拍回位的秒數
 
@@ -168,7 +168,12 @@ export function boxing(g, slot, vis, time) {
   if (p.act) {
     const { act } = p, lead = act.hand === 'l', m = PUNCH[act.kind];
     const u = clamp(act.t / act.up), back = act.t < act.up ? 0 : smooth((act.t - act.up - 0.06) / act.rec);
-    const load = smooth(u / 0.38) * (1 - smooth((u - 0.38) / 0.4)), drive = smooth((u - 0.22) / 0.68) * (1 - back), reach = smooth((u - 0.45) / 0.55) * (1 - back);
+    const load = smooth(u / 0.38) * (1 - smooth((u - 0.38) / 0.4)), clip = CLIPS[act.kind];
+    let drive = smooth((u - 0.22) / 0.68) * (1 - back), reach = smooth((u - 0.45) / 0.55) * (1 - back);
+    if (clip) { // 直拳、重拳用真人動作的節奏:身體先轉、拳頭追上,打到後停一下才慢慢收
+      const k = (act.t - act.up) / (act.rec + 0.1);
+      [drive, reach] = [clip.turn, clip.reach].map((c) => (k < 0 ? sample(c.out, u) : sample(c.back, k)));
+    }
     const [x, y, z, ox, oy, sh] = lead ? ['nx', 'ny', 'nz', 'fx', 'fy', 'sn'] : ['fx', 'fy', 'fz', 'nx', 'ny', 'sf'];
     // 前手的身體、上勾拳:轉的方向相反
     const turn = (o) => { const { hx, hy, hz, twist, ...rest } = o; return { ...rest, ...(twist === undefined ? {} : { twist: lead && act.kind !== 'jab' ? 1.1 - twist : twist }), ...(hx === undefined ? {} : { [x]: hx, [y]: hy }), ...(hz === undefined ? {} : { [z]: hz }) }; };
@@ -185,14 +190,16 @@ export function boxing(g, slot, vis, time) {
   if (p.recoil > 0.02) { // 頭先被打偏,身體才跟著退
     mix(pose, vis.struck === 'body' ? { lean: 0.8, crouch: 0.8, nod: -0.35, nx: 0.24, ny: -0.1, fx: 0.2, fy: -0.14, hipX: -0.18 }
       : { lean: -0.3, nod: 0.55, look: vis.side * 0.75, twist: 0.1, hipX: -0.08, nx: 0.24, ny: -0.08, nz: 0.2, fx: 0.16, fy: -0.06, fz: -0.2, bx: -0.5, by: 0.02 }, clamp(p.recoil * 1.15));
+    if (vis.struck !== 'body') pose.nod = lerp(-0.1, 0.6, sample(CLIPS.snap, 1 - p.recoil)); // 頭猛地後仰再彈回來
     pose.x -= f * 0.14 * p.recoil;
   }
   if (p.down) { // 膝蓋先軟,再往後倒
     const t = 2.6 - g.timer;
-    mix(pose, { crouch: 0.8, nod: 0.7, nx: 0.05, ny: -0.35, fx: 0, fy: -0.38, lean: -0.15 }, out(t / 0.3));
-    mix(pose, { fall: 1, lean: -0.08, crouch: 0.12, nx: 0.1, ny: 0.38, nz: 0.42, fx: -0.1, fy: 0.3, fz: -0.42, ax: 0.16, ay: 0.05, bx: -0.05, by: 0, nod: 0.3 }, smooth((t - 0.15) / 0.55));
+    const { time: long, ...track } = CLIPS.fall, u = t / long, lying = {};
+    for (const key in track) lying[key] = sample(track[key], u);
+    mix(pose, { ...lying, crouch: Math.min(3.05, lying.crouch), by: 0, sn: 0, sf: 0, look: 0, nod: lerp(0.5, 1, smooth((t - 0.6) / 0.4)) }, smooth(t / 0.18));
   } else if (g.state === 'end' && g.result?.winner === slot) {
-    mix(pose, { nx: 0.05, ny: 0.55, nz: 0.2, fx: 0.05, fy: 0.55, fz: -0.2, lean: -0.05, crouch: 0.08, twist: 0, by: 0 }, out((2.4 - g.timer) / 0.4));
+    mix(pose, { nx: 0.05, ny: 0.55, nz: 0.2, fx: 0.05, fy: 0.55, fz: -0.2, lean: -0.05, crouch: 0.08, twist: 0, by: 0 }, out((1.5 - g.timer) / 0.4)); // 等對手倒下才舉手
   }
   return pose;
 }

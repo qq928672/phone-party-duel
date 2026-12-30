@@ -156,7 +156,7 @@ export class Boxing {
     for (const p of this.players) { p.down = p.hp <= 0; p.act = null; p.dodge = 0; }
     if (winner !== null) this.score[winner]++;
     this.result = { winner, ko };
-    this.events.push({ e: ko ? 'ko' : winner === null ? 'tie' : 'time' });
+    this.events.push({ slot: winner, e: ko ? 'ko' : winner === null ? 'tie' : 'time' });
     if (winner !== null) this.events.push({ e: 'point', slot: winner });
   }
 

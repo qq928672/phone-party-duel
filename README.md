@@ -70,4 +70,14 @@
 
 `d` 的輸入格式：`gesture`（`pad`、`g`: tap/up/down/left/right）、`hold`（`pad`、`on`）、`aim`（`x`、`y`: -1 到 1）、`throw`。
 
+## 修改人物或場館模型
+
+模型已經做好放在 `public/assets/models/`，平常不用動。要改外型時：
+
+- `node tools/body.mjs`：重新產生選手與觀眾。臉部五官畫在 `public/stage/body.js` 的 `drawFace`。
+- `node tools/props.mjs <concert.gltf>`：燈架、聚光燈、喇叭。
+- `node tools/clips.mjs <AnimationLibrary_Godot_Standard.glb>`：出拳、挨打、倒地的動作曲線。
+
+後兩項要先從 CREDITS.md 的連結下載原始素材。
+
 素材出處見 [CREDITS.md](CREDITS.md)。

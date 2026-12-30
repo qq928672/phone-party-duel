@@ -13,7 +13,14 @@
 | 掌聲 | Applause in a large hall or church | eXpl0it3r | https://opengameart.org/content/applause-in-a-large-hall-or-church |
 | 環境光 | Wrestling Gym (HDRI) | Poly Haven | https://polyhaven.com/a/wrestling_gym |
 | 木地板 | Wood Floor | Poly Haven | https://polyhaven.com/a/wood_floor |
+| 拳擊場環境光 | Basement Boxing Ring (HDRI) | Poly Haven | https://polyhaven.com/a/basement_boxing_ring |
+| 球衣與擂台帆布織紋 | Cotton Jersey | Poly Haven | https://polyhaven.com/a/cotton_jersey |
+| 拳套皮革紋路 | Leather Red 02 | Poly Haven | https://polyhaven.com/a/leather_red_02 |
+| 運動地墊紋路 | Linoleum Brown | Poly Haven | https://polyhaven.com/a/linoleum_brown |
+| 出拳、挨打、倒地的動作曲線 | Universal Animation Library | Quaternius | https://opengameart.org/content/universal-animation-library |
+| 燈架、聚光燈、喇叭 | Lowpoly Concert Props | 見來源頁 | https://opengameart.org/content/lowpoly-concert-props |
+| 選手喊聲 | Male Grunt/Yelling Sounds（作者提供 OGA-BY 3.0 或 CC0，這裡採 CC0） | 見來源頁 | https://opengameart.org/content/male-gruntyelling-sounds |
 
-人物、球場、飛鏢機與特效都是程式產生的，沒有使用外部模型。
+選手、觀眾、球場、飛鏢機與特效都是程式產生的（選手與觀眾見 `tools/body.mjs`）。
 
 程式套件：three.js（MIT）、ws（MIT）、qrcode（MIT）。

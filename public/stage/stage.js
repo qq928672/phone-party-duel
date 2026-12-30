@@ -7,6 +7,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { Athlete, TEAM } from './athlete.js';
+import { loadBody, loadProps, setFace } from './body.js';
 import { Arena, LOOK } from './arena.js';
 import { Fx, Ribbon } from './fx.js';
 import { Motion } from './motion.js';
@@ -14,7 +15,7 @@ import { Lanes, SplitPass, laneX } from './lanes.js';
 import { BOARD } from '../games/darts.js';
 import { RANGE } from '../games/pingpong.js';
 
-const FOV = 27;
+const FOV = 27, INTRO = 2.6; // 開場運鏡的秒數
 // w,h: 一定要入鏡的範圍(公尺), y: 注視高度, tilt: 俯角
 const SHOTS = {
   pingpong: { w: 5.5, h: 2.75, y: 1.0, tilt: 0.17, gear: 'paddle' },
@@ -72,6 +73,12 @@ export class Stage {
 
   async load() {
     const tl = new THREE.TextureLoader(), dir = '/assets/textures/';
+    const repeat = (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
+    const [clothNormal, leatherNormal] = await Promise.all(['cloth_nor.jpg', 'leather_nor.jpg'].map((f) => tl.loadAsync(dir + f).then(repeat)));
+    const [people, props] = await Promise.all([loadBody({ clothNormal, leatherNormal }, this.lite), loadProps()]);
+    this.models = { ...people, ...props };
+    const canvas = clothNormal.clone(); // 擂台帆布的織紋
+    canvas.repeat.set(9, 9);
     if (this.lite) {
       const diff = await tl.loadAsync(`${dir}wood_diff.jpg`), { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
       diff.wrapS = diff.wrapT = THREE.RepeatWrapping; diff.repeat.set(14, 10); diff.colorSpace = THREE.SRGBColorSpace;
@@ -79,24 +86,27 @@ export class Stage {
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environmentIntensity = 0.34;
       pmrem.dispose();
-      return this.build({ diff, nor: null, rough: null });
+      return this.build({ diff, nor: null, rough: null, canvas });
     }
-    const [diff, nor, rough, hdr] = await Promise.all([
-      ...['wood_diff.jpg', 'wood_nor.jpg', 'wood_rough.jpg'].map((f) => tl.loadAsync(dir + f)),
-      new HDRLoader().loadAsync(`${dir}gym.hdr`),
+    const [diff, nor, rough, matNor, matRough, hdr, ringHdr] = await Promise.all([
+      ...['wood_diff.jpg', 'wood_nor.jpg', 'wood_rough.jpg', 'mat_nor.jpg', 'mat_rough.jpg'].map((f) => tl.loadAsync(dir + f)),
+      ...['gym.hdr', 'ring.hdr'].map((f) => new HDRLoader().loadAsync(dir + f)),
     ]);
     for (const t of [diff, nor, rough]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 10); t.anisotropy = 8; }
+    for (const t of [matNor, matRough]) { repeat(t); t.repeat.set(5, 3); t.anisotropy = 8; }
     diff.colorSpace = THREE.SRGBColorSpace;
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
+    this.air = { gym: pmrem.fromEquirectangular(hdr).texture, ring: pmrem.fromEquirectangular(ringHdr).texture }; // 拳擊用真實拳館的光
+    this.scene.environment = this.air.gym;
     this.scene.environmentIntensity = 0.42;
     hdr.dispose();
+    ringHdr.dispose();
     pmrem.dispose();
-    this.build({ diff, nor, rough });
+    this.build({ diff, nor, rough, canvas, mat: { normalMap: matNor, roughnessMap: matRough } });
   }
 
   build(textures) {
-    this.arena = new Arena(this.scene, textures);
+    this.arena = new Arena(this.scene, textures, this.models, this.lite);
     if (this.lite) this.arena.key.shadow.mapSize.set(1024, 1024);
     this.fx = new Fx(this.scene, this.camera);
     this.teams = {};
@@ -218,7 +228,7 @@ export class Stage {
     (this.motion ??= new Motion()).reset();
     this.vis = this.motion.vis;
     this.hand = { d: 1.7, h: 1.02, swing: 9, shooter: null }; this.mine = null; this.finger = null;
-    this.kick = 0; this.shake = 0; this.flash = 0; this.heat = null; this.party = null; this.close = 0;
+    this.kick = 0; this.shake = 0; this.flash = 0; this.heat = null; this.party = null; this.close = 0; this.intro = INTRO; this.look.dist = 0;
   }
 
   /** 遊戲事件 → 特效。 */
@@ -293,6 +303,7 @@ export class Stage {
   use(id) {
     this.id = id;
     this.arena.use(id);
+    if (this.air) this.scene.environment = id === 'boxing' ? this.air.ring : this.air.gym;
     for (const [k, t] of Object.entries(this.teams)) for (const a of t) a.root.visible = k === id;
     this.lanes.root.visible = id === 'darts';
     this.ball.visible = id === 'pingpong';
@@ -485,6 +496,8 @@ export class Stage {
       // 揮擊殘影
       const first = this.lite && slot === this.slot && Boolean(OWN[game.id].first);
       a.root.visible = !first; // 第一人稱只看得到自己的球拍
+      const won = this.party === slot || (p.down === false && game.state === 'end' && game.result?.winner === slot);
+      setFace(a.skin, time, p.down ? 1 : p.recoil > 0.22 ? 2 : won ? 3 : 0);
       const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : !first && p.swing < 0.2;
       const arc = this.arcs[slot];
       arc.material.uniforms.color.value.setHex(TEAM[slot].main).multiplyScalar(1.7);
@@ -498,7 +511,7 @@ export class Stage {
         vis.wasAir = air;
         if (p.run - vis.step > 1.3 && !air) { vis.step = p.run; this.fx.puff(p.x, 0, 1, 0.26, 0xcfe3d6); }
       }
-      if (p.down && !vis.thud && game.timer < 2.05) { vis.thud = true; this.fx.puff(p === game.players[0] ? -1.3 : 1.3, 0, 9, 0.7, 0xd9d6e6); this.shake = 0.7; }
+      if (p.down && !vis.thud && game.timer < 1.62) { vis.thud = true; this.fx.puff(p === game.players[0] ? -1.3 : 1.3, 0, 9, 0.7, 0xd9d6e6); this.shake = 0.7; }
       if (!p.down) vis.thud = false;
     });
   }
@@ -515,13 +528,22 @@ export class Stage {
       dist: full * (1 - 0.055 * Math.min(1.4, this.kick) - near * 0.2),
       yaw: pos.x * 0.011 + Math.sin(time * 0.25) * 0.012 + near * 0.42,
     };
+    const ko = game.id === 'boxing' && game.players.findIndex((p) => p.down); // 有人倒下:鏡頭退開、跟過去
+    if (ko === 0 || ko === 1) { goal.dist = full * 1.12; goal.x = ko ? 0.75 : -0.75; goal.y -= 0.22; }
+    let sweep = 0;
+    if (this.intro > 0) { // 開場:從高處的全景滑進場內
+      const e = sweep = this.calm.matches ? 0 : THREE.MathUtils.smootherstep(this.intro / INTRO, 0, 1);
+      this.intro -= dt;
+      goal.dist *= 1 + 0.7 * e; goal.y += 1.15 * e; goal.yaw += 0.42 * e;
+    }
+    this.arena.rims.forEach((l, i) => { l.intensity = (i ? 3 : 2.4) * (1 - 0.85 * sweep); }); // 斜著看時,地板反光太刺眼
     if (!L.dist) Object.assign(L, goal);
     const k = 1 - Math.exp(-7 * dt);
     for (const key in goal) L[key] += (goal[key] - L[key]) * (key === 'dist' ? 1 - Math.exp(-18 * dt) : k);
 
     const amp = this.calm.matches ? 0 : this.shake * L.dist * 0.0062;
     const jx = (Math.sin(time * 97) + Math.sin(time * 61)) * amp, jy = (Math.cos(time * 83) + Math.sin(time * 53)) * amp;
-    const c = this.camera, tilt = s.tilt - near * 0.05;
+    const c = this.camera, tilt = s.tilt - near * 0.05 + sweep * 0.06;
     c.position.set(L.x + Math.sin(L.yaw) * L.dist + jx, L.y + Math.sin(tilt) * L.dist + jy, Math.cos(L.yaw) * Math.cos(tilt) * L.dist);
     c.lookAt(L.x + jx * 0.6, L.y + jy * 0.6, 0);
     this.arena.depth(L.dist);

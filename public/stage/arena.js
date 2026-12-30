@@ -1,7 +1,6 @@
 // 球館:看台觀眾、LED 看板、聚光燈與三種場地。
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TABLE } from '../games/pingpong.js';
 import { BOARD, PLAY, RINGS, SECTORS } from '../games/darts.js';
 import { COURT } from '../games/badminton.js';
@@ -47,10 +46,10 @@ function netTexture(rx, ry) {
   return t;
 }
 
-function pingpongSet(wood) {
+function pingpongSet(wood, rubber = {}) {
   const g = new THREE.Group();
   mesh(g, new THREE.PlaneGeometry(60, 40), wood).rotation.x = -Math.PI / 2;
-  const mat = mesh(g, box(8.4, 0.02, 5.2, 0.01), std(0x0f6d63, 0.82), 0, 0.01, 0, false);
+  const mat = mesh(g, box(8.4, 0.02, 5.2, 0.01), std(0x0f6d63, 0.9, rubber), 0, 0.01, 0, false);
   mat.receiveShadow = true;
   for (const [w, d, x, z] of [[8, 0.05, 0, 2.4], [8, 0.05, 0, -2.4], [0.05, 4.85, 4, 0], [0.05, 4.85, -4, 0]]) mesh(g, box(w, 0.004, d), std(0xffffff, 0.7), x, 0.022, z, false);
 
@@ -79,12 +78,12 @@ function pingpongSet(wood) {
   return g;
 }
 
-function badmintonSet(wood) {
+function badmintonSet(wood, rubber = {}) {
   const g = new THREE.Group();
   mesh(g, new THREE.PlaneGeometry(60, 40), wood).rotation.x = -Math.PI / 2;
   const { half, net } = COURT;
-  mesh(g, box(half * 2 + 2.6, 0.02, 7.4, 0.01), std(0x0d5a41, 0.78), 0, 0.01, 0, false);
-  mesh(g, box(half * 2, 0.004, 5.2), std(0x17875f, 0.74), 0, 0.022, 0, false);
+  mesh(g, box(half * 2 + 2.6, 0.02, 7.4, 0.01), std(0x0d5a41, 0.9, rubber), 0, 0.01, 0, false);
+  mesh(g, box(half * 2, 0.004, 5.2), std(0x17875f, 0.85, rubber), 0, 0.022, 0, false);
   const line = std(0xffffff, 0.6);
   for (const z of [2.6, 2.2, -2.2, -2.6]) mesh(g, box(half * 2, 0.004, 0.05), line, 0, 0.026, z, false);
   for (const x of [half, half - 0.6, 1.5]) for (const s of [1, -1]) mesh(g, box(0.05, 0.004, 5.2), line, x * s, 0.026, 0, false);
@@ -99,7 +98,7 @@ function badmintonSet(wood) {
   return g;
 }
 
-function boxingSet() {
+function boxingSet(weave) {
   const g = new THREE.Group();
   const size = 5.6, z0 = -0.5;
   const floor = canvasTexture(1024, 1024, (c, w) => {
@@ -112,7 +111,7 @@ function boxingSet() {
     c.lineWidth = 30; c.strokeRect(15, 15, w - 30, w - 30);
   });
   mesh(g, box(size + 0.9, 0.12, size + 0.9, 0.03), std(0x1a1430, 0.7), 0, -0.065, z0);
-  const top = mesh(g, new THREE.PlaneGeometry(size + 0.7, size + 0.7), std(0xffffff, 0.85, { map: floor }), 0, 0.001, z0, false);
+  const top = mesh(g, new THREE.PlaneGeometry(size + 0.7, size + 0.7), std(0xffffff, 0.85, { map: floor, normalMap: weave ?? null }), 0, 0.001, z0, false);
   top.rotation.x = -Math.PI / 2;
   mesh(g, box(size + 0.86, 0.95, size + 0.86), std(0x2a1f55, 0.8), 0, -0.6, z0);
   const h = size / 2, posts = [[-h, z0 - h, 0xe23a24], [h, z0 - h, 0x2450d8], [-h, z0 + h, 0xe23a24], [h, z0 + h, 0x2450d8]];
@@ -210,13 +209,15 @@ function dartMachine() {
 }
 
 export class Arena {
-  constructor(scene, textures) {
+  constructor(scene, textures, models, lite = false) {
+    this.lite = lite;
     this.scene = scene;
+    this.models = models;
     this.hype = { value: 0 };
     this.time = { value: 0 };
     const wood = std(0xd9b48a, 1, { map: textures.diff, normalMap: textures.nor, roughnessMap: textures.rough });
     wood.roughness = 0.62;
-    this.sets = { pingpong: pingpongSet(wood), badminton: badmintonSet(wood), boxing: boxingSet(), darts: dartsSet(wood) };
+    this.sets = { pingpong: pingpongSet(wood, textures.mat), badminton: badmintonSet(wood, textures.mat), boxing: boxingSet(textures.canvas), darts: dartsSet(wood) };
     for (const s of Object.values(this.sets)) { s.visible = false; scene.add(s); }
 
     this.back = new THREE.Group();
@@ -227,57 +228,49 @@ export class Arena {
   }
 
   stands() {
-    const step = std(0x1b1d26, 0.85), rows = 11, cols = 58, count = rows * cols;
+    const step = std(0x1b1d26, 0.85), [rows, cols] = this.lite ? [8, 40] : [11, 58], count = rows * cols;
     for (let r = 0; r < rows; r++) mesh(this.back, box(44, 0.62, 1.02), step, 0, 0.55 + r * 0.58, -7.4 - r * 1, false);
-    // 觀眾:兩個 InstancedMesh,跳動在頂點著色器裡算,幾百人也不吃效能
-    const bob = (m, amp) => {
-      m.onBeforeCompile = (sh) => {
-        sh.uniforms.uTime = this.time;
-        sh.uniforms.uHype = this.hype;
-        sh.vertexShader = `uniform float uTime, uHype;\n${sh.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
-          float ph = instanceMatrix[3].x * 7.13 + instanceMatrix[3].z * 3.7;
-          transformed.y += abs(sin(uTime * (3.2 + fract(ph) * 2.0) + ph)) * (0.03 + uHype * 0.34) * ${amp};
-          transformed.x += sin(uTime * 1.6 + ph) * 0.03;`);
-      };
-      return m;
+    // 觀眾:三種姿勢各一個 InstancedMesh,跳動與膚色、髮色都在著色器裡算,幾百人也不吃效能
+    const people = std(0xffffff, 0.88);
+    people.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = this.time;
+      sh.uniforms.uHype = this.hype;
+      sh.vertexShader = `uniform float uTime, uHype; attribute float part; attribute vec3 skin, hair; varying vec3 vTone;\n${sh.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>
+        vTone = part < .5 ? instanceColor : part < 1.5 ? skin : hair;
+        float ph = instanceMatrix[3].x * 7.13 + instanceMatrix[3].z * 3.7, pace = 3.2 + fract(ph) * 2.;
+        float up = smoothstep(-.1, .7, transformed.y);
+        transformed.y += abs(sin(uTime * pace + ph)) * (.02 + uHype * .3);
+        transformed.x += sin(uTime * 1.3 + ph) * .035 * up + sin(uTime * pace + ph) * .05 * uHype * up;
+        transformed.z += sin(uTime * .9 + ph * 2.) * .02 * up;`);
+      sh.fragmentShader = `varying vec3 vTone;\n${sh.fragmentShader}`.replace('#include <color_fragment>', 'diffuseColor.rgb *= vTone;');
     };
-    const arm = (x, up) => {
-      const g = new THREE.CapsuleGeometry(0.062, 0.3, 1, 5);
-      g.translate(0, up ? 0.2 : -0.2, 0);
-      g.rotateZ(up ? -x * 1.1 : x * 0.9);
-      g.translate(x, 0.2, 0.04);
-      return g;
-    };
-    const person = (up) => {
-      const torso = new THREE.CapsuleGeometry(0.17, 0.3, 2, 8);
-      torso.scale(1.18, 1, 0.8);
-      return mergeGeometries([torso, arm(0.21, up), arm(-0.21, up)]);
-    };
-    const inst = (geo, rough) => new THREE.InstancedMesh(geo, bob(std(0xffffff, rough), '1.0'), count);
-    const bodies = [inst(person(false), 0.95), inst(person(true), 0.95)];
-    const heads = inst(new THREE.SphereGeometry(0.128, 9, 7), 0.85);
-    const hairs = inst(new THREE.SphereGeometry(0.139, 9, 4, 0, 7, 0, 1.6), 0.9);
-    const m = new THREE.Matrix4(), c = new THREE.Color();
-    const neutral = [0x3a4056, 0x565b6e, 0x262b3b, 0x6d6960, 0x4a3a50, 0x2f484a], skin = [0xb98a6a, 0x9c6c49, 0x744d32, 0xc79d82], hair = [0x15120f, 0x2b1c13, 0x4a3018, 0x0c0d10];
-    const used = [0, 0];
+    const crowd = ['fanSit', 'fanClap', 'fanUp'].map((n) => {
+      const geo = this.models[n].clone(), tint = () => new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+      geo.setAttribute('skin', tint()).setAttribute('hair', tint());
+      const o = new THREE.InstancedMesh(geo, people, count);
+      o.setColorAt(0, new THREE.Color());
+      o.count = 0;
+      o.frustumCulled = false;
+      return o;
+    });
+    const c = new THREE.Color(), at = new THREE.Object3D();
+    const neutral = [0x3a4056, 0x565b6e, 0x262b3b, 0x6d6960, 0x4a3a50, 0x2f484a, 0x8a8577, 0x1d2027], skin = [0xb98a6a, 0x9c6c49, 0x744d32, 0xc79d82], hair = [0x15120f, 0x2b1c13, 0x4a3018, 0x0c0d10];
     const pick = (list) => list[Math.floor(Math.random() * list.length)];
     for (let i = 0; i < count; i++) {
-      const r = Math.floor(i / cols), x = ((i % cols) - cols / 2 + 0.5) * 0.7 + (Math.random() - 0.5) * 0.18 + (r % 2) * 0.3;
-      const y = 1.16 + r * 0.58 + Math.random() * 0.08, z = -7.4 - r;
-      const s = Math.random() < 0.05 ? 0 : 0.94 + Math.random() * 0.14; // 留幾個空位
-      const up = Math.random() < 0.22 ? 1 : 0;
-      heads.setMatrixAt(i, m.makeScale(s, s * 1.08, s).setPosition(x, y + 0.45, z + 0.02));
-      hairs.setMatrixAt(i, m.makeScale(s, s * 1.08, s).setPosition(x, y + 0.465, z - 0.005));
-      const fan = Math.random() < 0.45; // 左邊紅隊球迷,右邊藍隊
-      c.setHex(fan ? (x < 0 ? 0x96281a : 0x213f9a) : pick(neutral));
-      const b = bodies[up]; // 兩種姿勢各自緊密排列,不浪費頂點
-      b.setMatrixAt(used[up], m.makeScale(s, s, s).setPosition(x, y, z));
-      b.setColorAt(used[up]++, c.multiplyScalar(0.72));
-      heads.setColorAt(i, c.setHex(pick(skin)).multiplyScalar(0.72));
-      hairs.setColorAt(i, c.setHex(pick(hair)));
+      if (Math.random() < 0.05) continue; // 留幾個空位
+      const r = Math.floor(i / cols), x = ((i % cols) - cols / 2 + 0.5) * 0.7 + (Math.random() - 0.5) * 0.18 + (r % 2) * 0.3, roll = Math.random();
+      const o = crowd[roll < 0.5 ? 0 : roll < 0.8 ? 1 : 2], k = o.count++;
+      at.position.set(x, 1.16 + r * 0.58 + Math.random() * 0.08, -7.4 - r);
+      at.rotation.set(0, -x * 0.035 + (Math.random() - 0.5) * 0.5, 0);
+      at.scale.setScalar(0.94 + Math.random() * 0.14);
+      at.updateMatrix();
+      o.setMatrixAt(k, at.matrix);
+      const fan = Math.random() < 0.4; // 左邊紅隊球迷,右邊藍隊
+      o.setColorAt(k, c.setHex(fan ? (x < 0 ? 0x96281a : 0x213f9a) : pick(neutral)).multiplyScalar(0.42));
+      c.setHex(pick(skin)).multiplyScalar(0.38).toArray(o.geometry.attributes.skin.array, k * 3);
+      c.setHex(pick(hair)).toArray(o.geometry.attributes.hair.array, k * 3);
     }
-    bodies.forEach((b, k) => { b.count = used[k]; });
-    this.back.add(...bodies, heads, hairs);
+    this.back.add(...crowd);
   }
 
   lights() {
@@ -300,26 +293,41 @@ export class Arena {
     scene.add(red, blue);
     this.rims = [red, blue];
 
-    // 燈架與光束
-    const truss = std(0x2b2e38, 0.4, { metalness: 0.7 });
-    mesh(this.back, box(26, 0.12, 0.12), truss, 0, 7.6, -5, false);
-    mesh(this.back, box(26, 0.12, 0.12), truss, 0, 8.05, -5, false);
+    // 燈架、聚光燈、喇叭(Lowpoly Concert Props)與光束
+    const kit = std(0xffffff, 0.45, { metalness: 0.35 });
+    this.glow = { value: new THREE.Color() };
+    kit.onBeforeCompile = (sh) => {
+      sh.uniforms.uGlow = this.glow;
+      sh.vertexShader = `attribute float part; varying float vPart;\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;');
+      sh.fragmentShader = `uniform vec3 uGlow; varying float vPart;\n${sh.fragmentShader}`
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= vPart < .5 ? vec3(.035,.037,.045) : vPart < 1.5 ? vec3(.42,.44,.5) : vec3(.2);')
+        .replace('#include <emissivemap_fragment>', 'if (vPart > 2.5) totalEmissiveRadiance += uGlow;');
+    };
+    const { truss: frame, spot, panel, speaker } = this.models, prop = (geo, list) => {
+      const o = new THREE.InstancedMesh(geo, kit, list.length), d = new THREE.Object3D();
+      list.forEach(([x, y, z, ry = 0, rx = 0, s = 1], i) => { d.position.set(x, y, z); d.rotation.set(rx, ry, 0, 'YXZ'); d.scale.setScalar(s); d.updateMatrix(); o.setMatrixAt(i, d.matrix); });
+      o.frustumCulled = false;
+      this.back.add(o);
+      return o;
+    };
+    const rig = mesh(this.back, frame, kit, 0, 0, -0.9, false);
+    rig.scale.set(0.66, 0.56, 0.47); // 四根柱子立在場地四角,橫樑架在上空
+    prop(speaker, [[-9.1, 0, -5.7, 0.35], [9.1, 0, -5.7, -0.35]]);
+    prop(panel, [-7.2, -3.6, 0, 3.6, 7.2].map((x) => [x, 7.75, -5.55, 0, 0.55, 1.1]));
     this.beam = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       uniforms: { color: { value: new THREE.Color() }, power: { value: 0.16 } },
       vertexShader: 'varying float h; varying vec3 n, e; void main(){ h = uv.y; vec4 p = modelViewMatrix * vec4(position,1.); n = normalMatrix*normal; e = normalize(-p.xyz); gl_Position = projectionMatrix*p; }',
       fragmentShader: 'uniform vec3 color; uniform float power; varying float h; varying vec3 n, e; void main(){ float a = pow(abs(dot(normalize(n),normalize(e))),2.2) * pow(max(h,0.),1.8) * power; gl_FragColor = vec4(color*a, a); }',
     });
-    this.lamp = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    prop(spot, [-9, -5.4, -1.8, 1.8, 5.4, 9].map((x) => [x, 7.9, -4.95, 0, 0.9, 1]));
     this.beams = [-9, -5.4, -1.8, 1.8, 5.4, 9].map((x, i) => {
       const cone = new THREE.ConeGeometry(1.5, 8.5, 40, 1, true);
       cone.translate(0, -4.25, 0);
       const b = new THREE.Mesh(cone, this.beam);
-      b.position.set(x, 7.5, -5);
+      b.position.set(x, 7.3, -4.85);
       b.userData = { base: -x * 0.035, i };
       this.back.add(b);
-      mesh(this.back, new THREE.SphereGeometry(0.17, 16, 12), this.lamp, x, 7.45, -4.95, false);
-      mesh(this.back, new THREE.CylinderGeometry(0.15, 0.24, 0.36, 18), truss, x, 7.68, -5, false);
       return b;
     });
   }
@@ -355,7 +363,7 @@ export class Arena {
     this.scene.background = new THREE.Color(look.fog);
     this.scene.fog = new THREE.Fog(look.fog, 10, 30);
     this.beam.uniforms.color.value.setHex(look.accent).lerp(new THREE.Color(0xffffff), 0.45);
-    this.lamp.color.setHex(look.accent).lerp(new THREE.Color(0xffffff), 0.7).multiplyScalar(3);
+    this.glow.value.setHex(look.accent).lerp(new THREE.Color(0xffffff), 0.7).multiplyScalar(3);
     this.board.map = this.boardTex[id];
     this.board.color.setScalar(0.95);
     this.board.needsUpdate = true;
@@ -403,7 +411,7 @@ export class Arena {
     this.time.value = time;
     this.hype.value *= Math.exp(-0.9 * dt);
     if (this.board.map) this.board.map.offset.x = (time * 0.03) % 1;
-    this.beam.uniforms.power.value = 0.13 + this.hype.value * 0.12;
+    this.beam.uniforms.power.value = 0.24 + this.hype.value * 0.16;
     for (const b of this.beams) b.rotation.z = b.userData.base + Math.sin(time * 0.5 + b.userData.i * 1.3) * (0.1 + this.hype.value * 0.25);
   }
 }
