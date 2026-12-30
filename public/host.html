@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>單挑場</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/index.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="stage" aria-label="比賽畫面"></canvas>
+<div id="hud" hidden>
+  <div class="side" data-slot="0"><b class="name"></b><div class="bar hp"><i></i><u></u></div><div class="bar st"><u></u></div><strong class="num"></strong></div>
+  <div class="clock"><strong></strong><span></span></div>
+  <div class="side" data-slot="1"><b class="name"></b><div class="bar hp"><i></i><u></u></div><div class="bar st"><u></u></div><strong class="num"></strong></div>
+</div>
+<div id="machine" hidden>
+  <section class="screen" data-slot="0" aria-label="左邊選手計分">
+    <header>
+      <div><b></b><i></i><p class="gap"></p></div>
+      <ol class="throws"><li></li><li></li><li></li></ol>
+      <strong class="total"></strong>
+    </header>
+    <ol class="rounds"><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li></ol>
+  </section>
+  <section class="screen" data-slot="1" aria-label="右邊選手計分">
+    <header>
+      <div><b></b><i></i><p class="gap"></p></div>
+      <ol class="throws"><li></li><li></li><li></li></ol>
+      <strong class="total"></strong>
+    </header>
+    <ol class="rounds"><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li><li><span></span><b></b></li></ol>
+  </section>
+  <div class="round"><b></b><u></u></div>
+</div>
+<main id="lobby">
+  <section class="join">
+    <h1>單挑場</h1>
+    <p>單人:一支手機掃碼,選電腦對手。<br>雙人:兩支手機都掃碼。</p>
+    <div id="qr"></div>
+    <div id="code" aria-label="房間代碼">····</div>
+    <div id="url">連線中…</div>
+    <div class="tools">
+      <button type="button" id="sound">開啟聲音</button>
+      <button type="button" id="full">全螢幕</button>
+    </div>
+  </section>
+  <section class="seats">
+    <div class="seat" data-slot="0"><b></b><span></span></div>
+    <div class="seat" data-slot="1"><b></b><span></span></div>
+  </section>
+  <nav class="sports" aria-label="選擇項目"></nav>
+</main>
+<div id="big" role="status" hidden><b></b><span></span><button type="button">結束比賽,回大廳</button></div>
+<script type="module" src="/host.js"></script>
+</body>
+</html>

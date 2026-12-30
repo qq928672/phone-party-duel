@@ -1,0 +1,13 @@
+@echo off
+cd /d "%~dp0"
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js is required. Please install it from https://nodejs.org
+  pause
+  exit /b 1
+)
+if not exist node_modules call npm install
+if not defined PORT set PORT=3000
+start "" http://localhost:%PORT%
+node server.js
+pause

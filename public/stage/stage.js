@@ -1,0 +1,418 @@
+// 3D 舞台:渲染、鏡頭、後製,並把遊戲事件變成打擊感。
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { Athlete, TEAM } from './athlete.js';
+import { Arena, LOOK } from './arena.js';
+import { Fx, Ribbon } from './fx.js';
+import * as poses from './poses.js';
+import { Lanes, SplitPass, laneX } from './lanes.js';
+import { BOARD } from '../games/darts.js';
+
+const FOV = 27;
+// w,h: 一定要入鏡的範圍(公尺), y: 注視高度, tilt: 俯角
+const SHOTS = {
+  pingpong: { w: 5.5, h: 2.75, y: 1.0, tilt: 0.17, gear: 'paddle' },
+  badminton: { w: 11, h: 5.4, y: 2.0, tilt: 0.15, gear: 'racket' },
+  boxing: { w: 3.7, h: 2.55, y: 1.02, tilt: 0.1, gear: 'glove' },
+};
+const GAIN = {
+  uniforms: { tDiffuse: { value: null }, center: { value: new THREE.Vector2(0.5, 0.5) }, punch: { value: 0 }, flash: { value: new THREE.Color(0, 0, 0) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 center; uniform float punch; uniform vec3 flash; varying vec2 vUv;
+    void main(){
+      vec2 d = vUv - center; vec3 c = vec3(0.);
+      if (punch > .01) { // 重擊瞬間:放射模糊加色散
+        for (int i = 0; i < 7; i++) { float k = float(i)/7.*.075*punch;
+          c += vec3(texture2D(tDiffuse, vUv-d*k*1.35).r, texture2D(tDiffuse, vUv-d*k).g, texture2D(tDiffuse, vUv-d*k*.65).b)/7.; }
+      } else c = texture2D(tDiffuse, vUv).rgb;
+      vec2 q = vUv - .5; c *= 1. - dot(q,q)*.75;
+      gl_FragColor = vec4(c + flash, 1.);
+    }`,
+};
+
+export class Stage {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }));
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.1;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 60);
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
+    this.split = new SplitPass(this.scene, this.camera);
+    this.composer.addPass(this.split);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.5, 0.6, 1.5);
+    this.gain = new ShaderPass(GAIN);
+    for (const p of [this.bloom, this.gain, new OutputPass(), new FXAAPass()]) this.composer.addPass(p);
+    this.quality = 1; // 跟不上 60fps 時自動降解析度
+    this.slow = 0;
+    this.size = '';
+    this.look = { x: 0, y: 1, dist: 10, yaw: 0, zoom: 1 };
+  }
+
+  async load() {
+    const tl = new THREE.TextureLoader(), dir = '/assets/textures/';
+    const [diff, nor, rough, hdr] = await Promise.all([
+      ...['wood_diff.jpg', 'wood_nor.jpg', 'wood_rough.jpg'].map((f) => tl.loadAsync(dir + f)),
+      new HDRLoader().loadAsync(`${dir}gym.hdr`),
+    ]);
+    for (const t of [diff, nor, rough]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(14, 10); t.anisotropy = 8; }
+    diff.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
+    this.scene.environmentIntensity = 0.42;
+    hdr.dispose();
+    pmrem.dispose();
+
+    this.arena = new Arena(this.scene, { diff, nor, rough });
+    this.fx = new Fx(this.scene, this.camera);
+    this.teams = {};
+    for (const [id, s] of Object.entries(SHOTS)) {
+      this.teams[id] = [0, 1].map((slot) => {
+        const a = new Athlete(slot, s.gear);
+        a.root.visible = false;
+        this.scene.add(a.root);
+        return a;
+      });
+    }
+    this.buildBalls();
+    this.lanes = new Lanes(this.scene);
+    this.trail = new Ribbon(this.scene, 16, 0.1);
+    this.arcs = [0, 1].map(() => new Ribbon(this.scene, 11, 0.26));
+    this.reset();
+  }
+
+  buildBalls() {
+    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.042, 24, 16), new THREE.MeshStandardMaterial({ color: 0xff8a1f, roughness: 0.35, emissive: 0xff6a00, emissiveIntensity: 0.45 }));
+    this.ball.castShadow = true;
+
+    this.shuttle = new THREE.Group();
+    const cork = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 14), new THREE.MeshStandardMaterial({ color: 0xf2e6cf, roughness: 0.6 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 8, 24), new THREE.MeshStandardMaterial({ color: 0xff3b30, roughness: 0.5 }));
+    ring.rotation.y = Math.PI / 2;
+    ring.position.x = -0.012;
+    this.shuttle.add(cork, ring);
+    for (let i = 0; i < 16; i++) { // 16 根羽毛
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.046), white.clone());
+      f.material.side = THREE.DoubleSide;
+      f.material.emissive.setHex(0x30333a);
+      const holder = new THREE.Group();
+      f.position.set(-0.13, 0.077, 0);
+      f.rotation.set(Math.PI / 2 - 0.35, 0, 0);
+      const tilt = new THREE.Group();
+      tilt.rotation.z = -0.3;
+      tilt.position.y = 0;
+      tilt.add(f);
+      holder.add(tilt);
+      holder.rotation.x = (i / 16) * Math.PI * 2;
+      f.castShadow = i % 2 === 0;
+      this.shuttle.add(holder);
+    }
+    this.marker = new THREE.Mesh(new THREE.RingGeometry(0.19, 0.25, 40), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.marker.rotation.x = -Math.PI / 2;
+    this.marker.position.y = 0.035;
+    this.scene.add(this.ball, this.shuttle, this.marker);
+    this.cue = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    this.cue.renderOrder = 7;
+    this.scene.add(this.cue);
+  }
+
+  /** 縮圈提示:圈縮到球上 = 該揮拍了。 */
+  moveCue(game) {
+    const { cue } = this;
+    cue.visible = false;
+    if (game.state !== 'rally') return;
+    const slot = 1 - (game.id === 'pingpong' ? game.path.shooter : game.last);
+    let gap, now;
+    if (game.id === 'pingpong') {
+      const { path } = game, s = path.segs.at(-1);
+      gap = path.tc - path.t;
+      now = Math.abs(gap) < 0.09;
+      if (gap > 0.62 || gap < -0.12) return;
+      cue.position.set(path.contact, s.z0 + s.vz * s.T - (s.g * s.T * s.T) / 2, 0.06);
+      cue.scale.setScalar(0.085 + Math.max(0, gap) * 0.62);
+    } else {
+      const p = game.players[slot], b = game.shuttle, side = slot ? 1 : -1;
+      if (b.x * side < 0) return;
+      const d = Math.hypot(b.x - (p.x - side * 0.3), b.z - (p.y + 1.5));
+      now = game.reachable(slot);
+      gap = Math.max(0, d - 1.05) / 3;
+      if (gap > 0.62) return;
+      cue.position.set(b.x, b.z, 0.06);
+      cue.scale.setScalar(0.2 + gap * 1.5);
+    }
+    cue.visible = true;
+    cue.material.color.set(now ? '#ffffff' : TEAM[slot].css);
+    cue.material.opacity = now ? 1 : 0.85 * (1 - gap / 0.62);
+  }
+
+  reset() {
+    this.fx?.reset();
+    this.lanes?.reset();
+    this.trail?.clear();
+    this.arcs?.forEach((a) => a.clear());
+    this.vis = [0, 1].map(() => ({ hit: null, struck: 'head', cur: null, wasAir: false, step: 0 }));
+    this.kick = 0; this.shake = 0; this.flash = 0; this.heat = null; this.party = null; this.close = 0;
+  }
+
+  /** 遊戲事件 → 特效。 */
+  event(ev, game) {
+    const { fx } = this, id = game?.id, team = TEAM[ev.slot], x = ev.x + (id === 'darts' ? laneX(ev.slot) : 0), y = ev.z;
+    if (ev.e === 'award') {
+      fx.word(ev.text, x, y - 0.5, '#ffe27a', 0.3);
+      fx.flare(x, y, 2.4, { life: 0.5, color: 0xffd34d, power: 1.6 });
+      fx.burst(x, y, 70, { speed: 6, color: 0xffd34d, size: 0.015, life: 0.8 });
+      this.arena.lightCell(ev.slot, null, true);
+      this.arena.excite(1);
+      this.lanes.hit(ev.slot, 0.8);
+    } else if (ev.text) fx.word(ev.text, x, y + (id === 'badminton' ? 0.75 : id === 'darts' && ev.z > BOARD.y + 0.2 ? -0.3 : id === 'darts' ? 0.3 : 0.42), team.css, id === 'badminton' ? 0.62 : id === 'boxing' ? 0.24 : id === 'darts' ? 0.22 : 0.3);
+    const court = id !== 'boxing', big = id === 'badminton' ? 1.7 : 1;
+    const ahead = ev.slot ? Math.PI : 0;
+    if (court && (ev.e === 'hit' || ev.e === 'smash')) {
+      const p = game.players[ev.slot];
+      this.vis[ev.slot].hit = { age: 0, x: (x - p.x) * (ev.slot ? -1 : 1), y: y - (p.y || 0) };
+    }
+    if (ev.e === 'hit') {
+      this.heat = null;
+      fx.flare(x, y, (ev.perfect ? 0.95 : 0.5) * big, { mode: 1, life: 0.2, color: ev.perfect ? 0xffe6a0 : 0xffffff, power: ev.perfect ? 1.8 : 1.1 });
+      fx.burst(x, y, ev.perfect ? 20 : 8, { speed: (ev.perfect ? 4.4 : 2.6) * big, dir: ahead, spread: 1.1, color: ev.perfect ? 0xffd36b : 0xffffff, size: 0.012 * big });
+      if (ev.perfect) { fx.flare(x, y, 1.15 * big, { life: 0.26, color: 0xffd36b, power: 1.1 }); this.hitCamera(x, y, 0.35); }
+      else this.shake = Math.max(this.shake, 0.12);
+    } else if (ev.e === 'smash') {
+      this.heat = team.main;
+      fx.flare(x, y, 1.7 * big, { mode: 1, life: 0.3, color: 0xffffff, power: 2.2 });
+      fx.flare(x, y, 2 * big, { life: 0.36, color: team.main, power: 2.4 });
+      fx.burst(x, y, 44, { speed: 7.5 * big, dir: ahead, spread: court ? 0.9 : 1.3, color: team.main, size: 0.017 * big, life: 0.5 });
+      fx.burst(x, y, 18, { speed: 9 * big, dir: ahead, spread: 0.6, color: 0xffffff, size: 0.012 * big });
+      if (!court) fx.burst(x, y, 16, { speed: 3.4, dir: ahead, spread: 1.4, color: 0xdff1ff, size: 0.02, drops: true, life: 0.7 }); // 汗水
+      this.hitCamera(x, y, 1);
+      this.flash = 0.22;
+      this.arena.excite(0.45);
+    } else if (ev.e === 'punch') {
+      fx.flare(x, y, 0.85, { mode: 1, life: 0.2, color: 0xfff0c9, power: 1.8 });
+      fx.flare(x, y, 0.75, { life: 0.22, color: 0xffffff, power: 0.9 });
+      fx.burst(x, y, 12, { speed: 4.4, dir: ahead, spread: 1.2, color: 0xffc98a, size: 0.012 });
+      fx.burst(x, y, 7, { speed: 2.6, dir: ahead, spread: 1.4, color: 0xdff1ff, size: 0.017, drops: true, life: 0.6 });
+      this.hitCamera(x, y, 0.45);
+    } else if (ev.e === 'block') {
+      fx.flare(x, y, 0.65, { life: 0.2, color: 0x9fd0ff, power: 1.4 });
+      fx.burst(x, y, 6, { speed: 2.4, dir: ahead + Math.PI, spread: 1, color: 0x9fd0ff, size: 0.01 });
+      this.shake = Math.max(this.shake, 0.2);
+    } else if (ev.e === 'stick') {
+      const big = ev.kind === 'big', good = big || ev.kind === 'good';
+      fx.flare(x, y, big ? 1.5 : 0.5, { life: big ? 0.38 : 0.22, color: big ? 0xffd34d : 0xffffff, power: big ? 2.2 : 0.9 });
+      fx.flare(x, y, big ? 1.5 : 0.5, { mode: 1, life: 0.26, color: 0xffffff, power: big ? 2 : 1 });
+      fx.burst(x, y, big ? 46 : good ? 18 : 7, { speed: big ? 5 : 2.6, color: big ? 0xffd34d : team.main, size: 0.013, life: big ? 0.55 : 0.35 });
+      this.arena.lightCell(ev.slot, ev.seg, big);
+      this.lanes.hit(ev.slot, big ? 1 : good ? 0.5 : 0.25);
+      if (big) this.arena.excite(0.8);
+    } else if (ev.e === 'bounce') {
+      fx.flare(x, y + 0.012, 0.34 * big, { flat: true, life: 0.28, color: 0xffffff, power: 0.8 });
+      if (id === 'badminton') fx.puff(x, 0, 4, 0.4, 0xd8e8dd);
+      if (this.heat) fx.burst(x, y, 14, { speed: 4, dir: Math.PI / 2, spread: 1, color: this.heat, size: 0.013 });
+    } else if (ev.e === 'ko') {
+      this.hitCamera(0, 1.3, 1.5);
+      this.flash = 0.5;
+      this.close = 1;
+      this.arena.excite(1);
+    } else if (ev.e === 'point') this.arena.excite(0.7);
+    else if (ev.e === 'win') { this.party = ev.slot; fx.party(ev.slot); this.arena.excite(1.4); }
+    if (court && (ev.e === 'hit' || ev.e === 'smash')) this.vis[ev.slot].arc = 1;
+    if (!court && ['punch', 'smash', 'block'].includes(ev.e)) this.vis[1 - ev.slot].struck = y < 1.3 ? 'body' : 'head';
+  }
+
+  hitCamera(x, y, k) {
+    this.kick = Math.max(this.kick, k);
+    this.shake = Math.max(this.shake, k);
+    this.focus = { x, y };
+  }
+
+  use(id) {
+    this.id = id;
+    this.arena.use(id);
+    for (const [k, t] of Object.entries(this.teams)) for (const a of t) a.root.visible = k === id;
+    this.lanes.root.visible = id === 'darts';
+    this.ball.visible = id === 'pingpong';
+    this.shuttle.visible = id === 'badminton';
+    this.look.dist = 0; // 換場時鏡頭直接到位
+    this.settled = false; // 每種場景吃的效能不同,重新評估
+    this.window = null;
+    this.before = 0;
+  }
+
+  /** dt: 真實時間, sdt: 遊戲時間(停格時為 0), area: 舞台在視窗中的範圍。 */
+  draw(game, { dt, sdt, time, area }) {
+    if (this.id !== game.id) this.use(game.id);
+    this.resize();
+    this.adapt(dt);
+    const calm = this.calm.matches;
+    this.split.views = null;
+    this.split.width = this.canvas.clientWidth;
+    if (game.id === 'darts') return this.drawDarts(game, { dt, sdt, time, area, calm });
+    const pos = this.moveBall(game);
+    this.cue.visible = false;
+    if (game.id === 'pingpong' || game.id === 'badminton') this.moveCue(game);
+    this.moveAthletes(game, sdt, time);
+    this.arena.update(dt, time);
+    this.fx.update(dt);
+    this.moveCamera(game, pos, dt, time, area);
+
+    const g = this.gain.uniforms;
+    g.punch.value = calm ? 0 : this.kick;
+    this.flash *= Math.exp(-14 * dt);
+    g.flash.value.setScalar(calm ? 0 : this.flash);
+    this.kick *= Math.exp(-7.5 * dt);
+    this.shake *= Math.exp(-8 * dt);
+    this.composer.render(dt);
+  }
+
+  drawDarts(game, { dt, sdt, time, area, calm }) {
+    this.cue.visible = this.ball.visible = this.shuttle.visible = this.marker.visible = false;
+    const flight = this.lanes.update(game, sdt, time, area, this.canvas.clientHeight, calm);
+    this.split.views = this.lanes.views;
+    this.trail.width = 0.035;
+    this.trail.material.uniforms.color.value.setHex(TEAM[game.turn].main).multiplyScalar(2);
+    this.trail.push(flight);
+    this.arena.update(dt, time);
+    this.arena.updateDarts(dt, time, game.winner === null ? game.turn : -1);
+    this.arena.depth(4);
+    this.camera.quaternion.identity(); // 特效面向鏡頭用
+    this.fx.update(dt);
+    this.gain.uniforms.punch.value = 0; // 分割畫面不做全畫面模糊,才不會干擾另一邊
+    this.gain.uniforms.flash.value.setScalar(0);
+    this.composer.render(dt);
+  }
+
+  moveBall(game) {
+    if (game.id === 'boxing') { this.marker.visible = false; this.trail.push(null); return { x: 0, y: 1.2 }; }
+    let p;
+    if (game.id === 'pingpong') {
+      const b = game.ball(), last = this.ball.position;
+      const vx = b.x - last.x, vy = b.z - last.y, v = Math.min(1, Math.hypot(vx, vy) * 4);
+      last.set(b.x, b.z, 0);
+      this.ball.rotation.z = Math.atan2(vy, vx);
+      this.ball.scale.set(1 + v * 0.55, 1 - v * 0.18, 1 - v * 0.18); // 速度感:沿飛行方向拉長
+      this.marker.visible = false;
+      p = last;
+    } else {
+      const b = game.shuttle;
+      this.shuttle.position.set(b.x, b.z, 0);
+      const goal = b.vx || b.vz ? Math.atan2(b.vz, b.vx) : -Math.PI / 2, cur = this.shuttle.rotation.z;
+      this.shuttle.rotation.z = cur + Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur)) * 0.35;
+      this.marker.visible = game.state === 'rally' && game.landing !== null;
+      if (this.marker.visible) {
+        this.marker.position.x = game.landing;
+        this.marker.scale.setScalar(1 + Math.max(0, b.z) * 0.16);
+      }
+      p = this.shuttle.position;
+    }
+    const last = this.trail.points.at(-1);
+    if (last && Math.hypot(last.x - p.x, last.y - p.y) > 1.6) this.trail.clear();
+    this.trail.width = (this.heat ? 0.2 : 0.085) * (game.id === 'badminton' ? 1.5 : 1);
+    this.trail.material.uniforms.color.value.set(this.heat ?? 0xffffff).multiplyScalar(this.heat ? 2.6 : 0.9);
+    this.trail.push(game.state === 'rally' ? p : null);
+    return p;
+  }
+
+  moveAthletes(game, dt, time) {
+    const tip = new THREE.Vector3();
+    this.teams[game.id].forEach((a, slot) => {
+      const vis = this.vis[slot], p = game.players[slot];
+      if (vis.hit && (vis.hit.age += dt) > 0.34) vis.hit = null;
+      const pose = poses[game.id](game, slot, vis, time);
+      if (this.party === slot) poses.cheer(pose, time);
+      if (!vis.cur) vis.cur = { ...pose };
+      const { cur } = vis;
+      const k = 1 - Math.exp(-(vis.hit || p.act || p.live ? 42 : p.recoil > 0.3 ? 30 : 15) * dt), snap = vis.hit && vis.hit.age < 0.05;
+      for (const key in pose) cur[key] += (pose[key] - cur[key]) * (snap && /^[ng]/.test(key) ? 1 : k);
+      if (game.id === 'pingpong' || game.id === 'badminton') { cur.x = pose.x; cur.y = pose.y; }
+      a.apply(cur);
+
+      // 揮擊殘影
+      const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : p.swing < 0.2;
+      const arc = this.arcs[slot];
+      arc.material.uniforms.color.value.setHex(TEAM[slot].main).multiplyScalar(1.7);
+      arc.width = game.id === 'badminton' ? 0.3 : 0.2;
+      if (dt > 0) arc.push(swinging ? a.tip(tip, p.act?.hand === 'r' ? 1 : 0) : null, 0.9); // 停格時殘影也停住
+
+      // 腳步煙塵
+      if (game.id === 'badminton') {
+        const air = p.y > 0;
+        if (air !== vis.wasAir) this.fx.puff(p.x, 0, air ? 3 : 5, 0.4, 0xcfe3d6);
+        vis.wasAir = air;
+        if (p.run - vis.step > 1.3 && !air) { vis.step = p.run; this.fx.puff(p.x, 0, 1, 0.26, 0xcfe3d6); }
+      }
+      if (p.down && !vis.thud && game.timer < 2.05) { vis.thud = true; this.fx.puff(p === game.players[0] ? -1.3 : 1.3, 0, 9, 0.7, 0xd9d6e6); this.shake = 0.7; }
+      if (!p.down) vis.thud = false;
+    });
+  }
+
+  moveCamera(game, pos, dt, time, area) {
+    const s = SHOTS[game.id], W = this.canvas.clientWidth, H = this.canvas.clientHeight, L = this.look;
+    const scale = Math.min(area.w / s.w, area.h / s.h);
+    const full = H / scale / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    this.close *= Math.exp(-0.75 * dt);
+    const near = game.id === 'boxing' ? this.close : 0;
+    const goal = {
+      x: THREE.MathUtils.clamp(pos.x, -4, 4) * 0.05 + (this.focus?.x ?? 0) * this.kick * 0.1,
+      y: s.y + (game.id === 'badminton' ? Math.max(0, pos.y - 3.4) * 0.3 : 0) - near * 0.25,
+      dist: full * (1 - 0.055 * Math.min(1.4, this.kick) - near * 0.2),
+      yaw: pos.x * 0.011 + Math.sin(time * 0.25) * 0.012 + near * 0.42,
+    };
+    if (!L.dist) Object.assign(L, goal);
+    const k = 1 - Math.exp(-7 * dt);
+    for (const key in goal) L[key] += (goal[key] - L[key]) * (key === 'dist' ? 1 - Math.exp(-18 * dt) : k);
+
+    const amp = this.calm.matches ? 0 : this.shake * L.dist * 0.0062;
+    const jx = (Math.sin(time * 97) + Math.sin(time * 61)) * amp, jy = (Math.cos(time * 83) + Math.sin(time * 53)) * amp;
+    const c = this.camera, tilt = s.tilt - near * 0.05;
+    c.position.set(L.x + Math.sin(L.yaw) * L.dist + jx, L.y + Math.sin(tilt) * L.dist + jy, Math.cos(L.yaw) * Math.cos(tilt) * L.dist);
+    c.lookAt(L.x + jx * 0.6, L.y + jy * 0.6, 0);
+    this.arena.depth(L.dist);
+    c.aspect = W / H;
+    c.setViewOffset(W, H, W / 2 - (area.x + area.w / 2), H / 2 - (area.y + area.h / 2), W, H);
+    c.updateMatrixWorld();
+    if (this.focus) {
+      const f = new THREE.Vector3(this.focus.x, this.focus.y, 0).project(c);
+      this.gain.uniforms.center.value.set(f.x / 2 + 0.5, f.y / 2 + 0.5);
+    }
+  }
+
+  resize() {
+    const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
+    const ratio = Math.min(1.25, devicePixelRatio || 1) * this.quality, key = `${W}x${H}@${ratio}`;
+    if (key === this.size) return;
+    this.size = key;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(W, H, false);
+    this.composer.setPixelRatio(ratio);
+    this.composer.setSize(W, H);
+    this.bloom.setSize((W * ratio) / 2, (H * ratio) / 2); // 光暈本來就糊,半解析度就夠
+  }
+
+  /** 每 1.5 秒看一次平均,跟不上就降解析度:打擊時機比畫素重要。降了也沒變快(例如 30Hz 螢幕)就還原。 */
+  adapt(dt) {
+    if (document.hidden || dt > 0.25 || this.settled) return;
+    const w = (this.window ??= { t: 0, n: 0 });
+    w.t += dt; w.n++;
+    if (w.t < 1.5) return;
+    const avg = w.t / w.n;
+    this.window = { t: 0, n: 0 };
+    if (this.before && avg > this.before * 0.95) { this.quality = this.kept; this.settled = true; return; }
+    this.before = 0;
+    if (avg < 0.0195 || this.quality <= 0.6) return;
+    this.before = avg;
+    this.kept = this.quality;
+    this.quality = Math.max(0.6, this.quality - 0.2);
+  }
+}
+export { LOOK };
