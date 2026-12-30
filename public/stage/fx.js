@@ -52,6 +52,8 @@ const SPARKS = 320, CONFETTI = 260;
 export class Fx {
   constructor(scene, camera) {
     this.camera = camera;
+    this.side = 0; // 特效發生的橫向位置
+    this.front = 1; // 側面看時往鏡頭靠一點,第一人稱時設 0
     this.group = new THREE.Group();
     scene.add(this.group);
 
@@ -115,7 +117,7 @@ export class Fx {
     if (!drops) c.multiplyScalar(2.2);
     for (let i = 0; i < n; i++) {
       const a = dir + rand(-spread, spread), v = speed * rand(0.35, 1.15), id = this.nextSpark++ % SPARKS;
-      Object.assign(this.sparks[id], { x, y, z: rand(-0.04, 0.12), vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rand(-1, 1.6) * speed * 0.25, life: life * rand(0.6, 1.2), max: life, size, gravity, drops });
+      Object.assign(this.sparks[id], { x, y, z: this.side + rand(-0.04, 0.12), vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rand(-1, 1.6) * speed * 0.25, life: life * rand(0.6, 1.2), max: life, size, gravity, drops });
       this.sparkMesh.setColorAt(id, c);
     }
     this.sparkMesh.instanceColor.needsUpdate = true;
@@ -124,7 +126,7 @@ export class Fx {
   flare(x, y, size, { color = 0xffffff, mode = 0, life = 0.3, flat = false, power = 1.6 } = {}) {
     const m = this.flares[this.nextFlare++ % this.flares.length], u = m.material.uniforms;
     m.visible = true;
-    m.position.set(x, y, flat ? 0 : 0.18);
+    m.position.set(x, y, this.side + (flat ? 0 : 0.18 * this.front));
     m.scale.setScalar(size);
     m.rotation.set(flat ? -Math.PI / 2 : 0, 0, 0);
     m.material.depthTest = flat;
@@ -163,7 +165,7 @@ export class Fx {
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, color, toneMapped: false }));
-    s.position.set(x, y, 0.4);
+    s.position.set(x, y, this.side + 0.4 * this.front);
     s.renderOrder = 10;
     s.userData = { age: 0, h: scale, ratio: c.width / c.height };
     this.group.add(s);

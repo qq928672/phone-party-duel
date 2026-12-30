@@ -53,7 +53,7 @@ export function measure(id, seconds = 60, seed = 5) {
         if (id === 'pingpong') for (const [q, r] of [[tip, 0.09], [hand, 0.045]]) if (Math.abs(q.x) < TABLE.half + r && q.y > TABLE.h - 0.12) note('球拍或手進球桌', Math.min(TABLE.h + r - q.y, TABLE.half + r - Math.abs(q.x)), info);
         if (id === 'badminton') { if (tip.y < COURT.net) note('球拍過網', 0.05 - tip.x * (slot ? 1 : -1), info); note('球拍進地板', 0.1 - tip.y, info); }
         const { hit } = motion.vis[slot];
-        if (hit && hit.age < 0.02) miss.push(tip.distanceTo(new THREE.Vector3(hit.x * (slot ? -1 : 1) + p.x, hit.y + (p.y || 0), 0)));
+        if (hit && hit.age < 0.02) miss.push(tip.distanceTo(new THREE.Vector3(hit.x * (slot ? -1 : 1) + p.x, hit.y + (p.y || 0), hit.ball.z)));
       }
       if (id === 'pingpong') a.legs.forEach((leg) => { const w = a.body.localToWorld(leg.foot.position.clone()); note('腳進桌腳', 0.1 - Math.abs(Math.abs(w.x) + -0.92) - (Math.abs(w.x) > 1.05 ? 1 : 0), info); });
     });
@@ -78,9 +78,11 @@ test('桌球:球飛過身體之後就打不到', () => {
   const g = GAMES.pingpong.make(), step = (n) => { for (let i = 0; i < n; i++) g.step(1 / 120); };
   g.input(0, { k: 'gesture', g: 'tap' });
   g.shoot(0, { x: -1.6, z: 1.3 }, 'smash', 1.12); // 快速殺球飛向右邊選手
+  g.input(1, { k: 'aim', x: 1, y: 0 }); // 拍子在旁邊,接不到
   while (g.path.t <= g.path.tc || g.ball().x <= g.players[1].x) step(1);
   g.events.length = 0;
-  g.input(1, { k: 'gesture', g: 'tap' });
-  assert.equal(g.events[0].e, 'whiff');
-  assert.equal(g.events[0].text, '太晚');
+  g.input(1, { k: 'aim', x: 0, y: 0 });
+  step(30);
+  assert.equal(g.path.shooter, 0);
+  assert.ok(!g.events.some((e) => e.e === 'hit' || e.e === 'smash'));
 });

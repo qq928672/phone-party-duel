@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GAMES, Match } from '../public/match.js';
 import { Bot } from '../public/games/bots.js';
-import { PingPong, TABLE } from '../public/games/pingpong.js';
+import { PingPong, TABLE, RANGE } from '../public/games/pingpong.js';
 import { solveShot, COURT } from '../public/games/badminton.js';
 import { Boxing } from '../public/games/boxing.js';
 import { Darts, scoreAt, award } from '../public/games/darts.js';
@@ -56,18 +56,67 @@ test('桌球:每種球路都過網,且落在對方桌面', () => {
   }
 });
 
-test('桌球:準時揮拍回得去,亂揮算失誤', () => {
+test('桌球:拍子在球的位置就會自動打回去,不在就漏接;往旁邊揮球就往旁邊去', () => {
+  const at = (x) => ({ k: 'aim', x: x / RANGE, y: 0 });
   const g = new PingPong();
-  g.input(0, { k: 'gesture', g: 'right' });
-  g.input(1, { k: 'gesture', g: 'left' });
+  g.input(0, { k: 'gesture', g: 'tap' });
   assert.equal(g.path.shooter, 0);
-  while (g.path.t < g.path.tc) g.step(DT);
-  g.events.length = 0;
-  g.input(1, { k: 'gesture', g: 'left' });
-  assert.equal(g.path.shooter, 1);
-  assert.equal(g.events[0].perfect, true);
+  g.input(1, at(g.path.wb));
+  while (g.path.shooter === 0) g.step(DT);
+  const hit = g.events.find((e) => e.e === 'hit' && e.slot === 1);
+  assert.equal(hit.perfect, true);
+  g.input(0, at(g.path.wb > 0 ? -0.5 : 0.5));
   while (g.state === 'rally') g.step(DT);
   assert.deepEqual(g.score, [0, 1]);
+
+  const side = (dir) => { // 快到時往旁邊揮
+    const q = new PingPong();
+    q.input(0, { k: 'gesture', g: 'tap' });
+    q.input(1, at(q.path.wb));
+    while (q.path.tc - q.path.t > 0.03) q.step(DT);
+    q.input(1, at(q.path.wb + dir * 0.12));
+    while (q.path.shooter === 0) q.step(DT);
+    return q.path.wb;
+  };
+  assert.ok(side(1) > side(-1) + 0.4);
+});
+
+test('桌球:往前快滑是強力球,先按好的球路會用在下一拍', () => {
+  const play = (before) => {
+    const g = new PingPong();
+    g.input(0, { k: 'gesture', g: 'tap' });
+    g.input(1, { k: 'aim', x: g.path.wb / RANGE, y: 0 });
+    before(g);
+    while (g.path.shooter === 0) { if (g.path.tc - g.path.t < 0.1) g.flicking?.(); g.step(DT); }
+    return g;
+  };
+  const plain = play(() => {});
+  const hard = play((g) => { let y = -0.4; g.flicking = () => g.input(1, { k: 'aim', x: g.path.wb / RANGE, y: (y = Math.min(0, y + 0.08)) }); }); // 滑完停住,球才到
+  assert.equal(hard.events.at(-1).text, '強力!');
+  assert.ok(hard.path.tc < plain.path.tc);
+  const lob = play((g) => g.input(1, { k: 'gesture', g: 'up' }));
+  assert.equal(lob.players[1].kind, 'lob');
+  assert.equal(lob.players[1].next, null);
+});
+
+test('桌球:反應慢半拍的新手,也能跟簡單電腦打得有來有往', (t) => {
+  let mine = 0, total = 0, returns = 0;
+  for (let i = 0; i < 30; i++) {
+    const g = new PingPong(), bot = new Bot(1, rng(i), 'easy'), r = rng(i + 77);
+    let path = null, wait = 0, goal = 0, w = 0;
+    while (g.winner === null) {
+      bot.step(g, DT);
+      if (g.state === 'serve' && g.server === 0 && g.timer < 7) g.input(0, { k: 'gesture', g: 'tap' });
+      if (g.path && g.path !== path && g.path.shooter === 1) { path = g.path; wait = 0.3 + r() * 0.25; goal = path.wb + (r() + r() - 1) * 0.4; }
+      if ((wait -= DT) < 0) w += Math.max(-1.6 * DT, Math.min(1.6 * DT, goal - w));
+      g.input(0, { k: 'aim', x: w / RANGE, y: 0 });
+      g.step(DT);
+      returns += g.events.splice(0).filter((e) => (e.e === 'hit' || e.e === 'smash') && e.slot === 0).length;
+    }
+    mine += g.score[0]; total += g.score[0] + g.score[1];
+  }
+  t.diagnostic(`新手得分率 ${((mine / total) * 100).toFixed(0)}%,每分平均擊球 ${(returns / total).toFixed(1)} 次`);
+  assert.ok(mine / total > 0.35 && mine / total < 0.95);
 });
 
 test('羽球:從場上任何合理位置擊球,都過網且界內', () => {

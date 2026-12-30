@@ -65,6 +65,7 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
 
 #keys { flex: 0 0 auto; height: min(25vh, 210px); height: min(25dvh, 210px); display: grid; gap: 14px 12px; padding: 12px 14px 18px; background: #23262F; border-top: 2px solid #3A3F4C; }
 #keys:is([data-game="pingpong"], [data-game="badminton"]) { grid-template: "high short swing" 1fr / 1fr 1fr 1.7fr; height: min(17vh, 140px); height: min(17dvh, 140px); }
+#keys[data-game="pingpong"] { grid-template: "high short" 1fr / 1fr 1fr; height: min(11vh, 88px); height: min(11dvh, 88px); }
 #keys[data-game="boxing"] { grid-template: "guard dodge belly heavy" 1fr "left left right right" 1.3fr / 1fr 1fr 1fr 1fr; }
 .key { --face: #ECEEF2; --side: #9298A6; min-width: 0; padding: 4px; font-size: clamp(16px, 4.4vw, 21px); font-weight: 900; color: var(--ink); background: var(--face); border-radius: 16px;
   box-shadow: inset 0 2px 0 rgba(255,255,255,.65), 0 7px 0 var(--side), 0 10px 10px rgba(0,0,0,.5); touch-action: none; transition: transform .05s, box-shadow .05s; }
@@ -77,6 +78,7 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
   header { min-height: 42px; padding: 4px 16px; }
   #keys, #keys:is([data-game="pingpong"], [data-game="badminton"]) { position: absolute; inset: auto 0 0; height: min(44%, 170px); background: none; border: 0; pointer-events: none; padding: 0 16px 16px; gap: 12px 10px; }
   #keys:is([data-game="pingpong"], [data-game="badminton"]) { grid-template: "high . swing" 1fr "short . swing" 1fr / 92px 1fr 124px; }
+  #keys[data-game="pingpong"] { grid-template: "high ." 1fr "short ." 1fr / 92px 1fr; }
   #keys[data-game="boxing"] { grid-template: "guard dodge . belly heavy" 1fr "left left . right right" 1.15fr / 72px 72px 1fr 72px 72px; }
   .key { pointer-events: auto; font-size: clamp(14px, 4.2vh, 19px); }
   .key.big { font-size: clamp(22px, 7vh, 32px); }

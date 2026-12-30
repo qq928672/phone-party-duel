@@ -1,4 +1,5 @@
 import { connect } from './net.js';
+import { RANGE } from './games/pingpong.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -81,14 +82,14 @@ const buzz = (ms) => { if (ms) navigator.vibrate?.(ms); };
 
 // ---- 畫面 ----
 const HOWTO = {
-  pingpong: ['圈圈縮到球上,按「揮拍」', '走位自動,抓準時機就好。\n想變化再用「高球」和「短球」'],
+  pingpong: ['手指滑動,球拍跟著走', '把球拍移到圈圈上,碰到球就會打回去。\n圈圈合上時往前快滑更大力;\n「高球」「短球」先按好,下一拍就會用'],
   badminton: ['球靠近時,按「揮拍」', '跑位和起跳都自動。\n想變化再用「高遠球」和「小球」'],
   boxing: ['左拳、右拳連打', '按住「防禦」擋下來。\n「重拳」最痛但慢,「打肚子」破防禦,「閃躲」後立刻反擊'],
   darts: ['按住畫面瞄準,放開射出', '拖曳移動準心,準心晃到目標上的瞬間放開。\n圈圈變白時最穩,撐太久會抖'],
 };
 // [代號, 字, 哪隻手, 動作, 大按鈕];動作 hold = 按住才有效,back = 往後閃
 const KEYS = {
-  pingpong: [['high', '高球', 'r', 'up'], ['short', '短球', 'r', 'down'], ['swing', '揮拍', 'r', 'tap', true]],
+  pingpong: [['high', '高球', 'r', 'up'], ['short', '短球', 'r', 'down']],
   badminton: [['high', '高遠球', 'r', 'up'], ['short', '小球', 'r', 'down'], ['swing', '揮拍', 'r', 'tap', true]],
   boxing: [['guard', '防禦', 'l', 'hold'], ['dodge', '閃躲', 'r', 'back'], ['belly', '打肚子', 'r', 'down'], ['heavy', '重拳', 'r', 'up'], ['left', '左拳', 'l', 'tap', true], ['right', '右拳', 'r', 'tap', true]],
 };
@@ -116,7 +117,7 @@ function render() {
   if ($('#match').hidden !== inLobby) release();
   $('#match').hidden = inLobby;
   if (inLobby && view?.ready) view.clear();
-  $('#motion').hidden = !(canMotion && !motionOn && state && ['pingpong', 'badminton'].includes(state.game));
+  $('#motion').hidden = !(canMotion && !motionOn && state && state.game === 'badminton');
   if (inLobby && state) {
     for (const b of document.querySelectorAll('#games button')) b.setAttribute('aria-pressed', b.dataset.game === state.game);
     $('#cpu').hidden = Boolean(state.opp?.connected && !state.opp.cpu);
@@ -128,8 +129,9 @@ function render() {
     setText($('#ready'), state.ready ? '準備好了,等對手(點一下取消)' : '準備');
   } else if (state) {
     buildKeys(state.game);
-    $('#aim').hidden = layout !== 'aim';
-    $('#aim').classList.toggle('idle', !state.turn);
+    $('#aim').hidden = !['aim', 'paddle'].includes(layout);
+    $('#aim').classList.toggle('idle', layout === 'aim' ? !state.turn : used);
+    setText($('#aim span'), layout === 'aim' ? '按住瞄準,放開射出' : '手指在這裡滑動');
     $('#vitals').hidden = state.game !== 'boxing';
     if (state.turn && !myTurn && state.phase === 'play') { aim = { x: 0, y: 0 }; buzz(80); } // 輪到自己,震一下提醒
     myTurn = Boolean(state.turn);
@@ -189,11 +191,35 @@ function gesture(pad, g) {
   setTimeout(() => el.classList.remove('on'), 90);
 }
 
+// ---- 桌球:球拍跟著手指。finger 為畫面座標 -1..1 ----
+let used = false, sent = { x: 0, y: 0, at: 0 }, finger = null, ticked = false;
+function moveFinger(e) {
+  const box = aimEl.getBoundingClientRect();
+  finger = { id: e.pointerId, x: ((e.clientX - box.left) / box.width) * 2 - 1, y: 1 - ((e.clientY - box.top) / box.height) * 2 };
+  if (view?.ready) view.stage.finger = finger;
+  else sendPaddle((slot ? -finger.x : finger.x) * RANGE); // 沒有畫面時直接照手指位置
+}
+function sendPaddle(w) {
+  const now = performance.now(), x = Math.round((w / RANGE) * 1000) / 1000, y = Math.round((finger?.y ?? sent.y) * 1000) / 1000;
+  if (now - sent.at < (x === sent.x && y === sent.y ? 250 : 25)) return; // 沒動也定期重送:換場時大螢幕會把球拍歸零
+  sent = { x, y, at: now };
+  input({ k: 'aim', x, y });
+}
+
 // ---- 飛鏢:在畫面上按住拖曳。準心 -1..1,是相對移動,手指不必按在特定位置 ----
 let aim = { x: 0, y: 0 }, myTurn = false, aimSent = 0, touch = null;
 const aimEl = $('#aim');
 aimEl.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (state?.layout === 'paddle') {
+    if (finger) return;
+    try { aimEl.setPointerCapture(e.pointerId); } catch {}
+    used = true;
+    aimEl.classList.add('idle');
+    moveFinger(e);
+    if (state.serving) { buzz(12); input({ k: 'gesture', pad: 'r', g: 'tap' }); }
+    return;
+  }
   if (touch || !state?.turn || state.phase !== 'play') return;
   try { aimEl.setPointerCapture(e.pointerId); } catch {}
   touch = { id: e.pointerId, x: e.clientX, y: e.clientY, from: { ...aim }, trail: [] };
@@ -201,6 +227,7 @@ aimEl.addEventListener('pointerdown', (e) => {
   input({ k: 'aim', ...aim });
 });
 aimEl.addEventListener('pointermove', (e) => {
+  if (state?.layout === 'paddle') { if (!finger || finger.id === e.pointerId) moveFinger(e); return; } // 一直按著沒放的手指也認得
   const t = touch;
   if (!t || t.id !== e.pointerId) return;
   const box = aimEl.getBoundingClientRect(), k = Math.min(box.width, box.height) * 0.5, lim = (n) => Math.round(Math.max(-1, Math.min(1, n)) * 1000) / 1000;
@@ -224,10 +251,11 @@ function endAim(cancelled) {
   buzz(25);
 }
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  aimEl.addEventListener(type, (e) => { if (touch?.id === e.pointerId) endAim(type !== 'pointerup'); });
+  aimEl.addEventListener(type, (e) => { if (finger?.id === e.pointerId) finger = null; if (touch?.id === e.pointerId) endAim(type !== 'pointerup'); });
 }
 
 function release() {
+  finger = null;
   endAim(true);
   if ([...pressed.values()].some((b) => b.dataset.key === 'guard')) input({ k: 'hold', pad: 'l', on: false });
   for (const b of pressed.values()) b.classList.remove('on');
@@ -264,7 +292,16 @@ function paint(now) {
   const { clientWidth: w, clientHeight: h } = $('#view');
   if (w && h) view.draw(now, { x: 0, y: 0, w, h });
   const g = view.game;
-  $('[data-key="swing"]')?.classList.toggle('now', view.stage.ready === slot && state?.phase === 'play');
+  const live = state?.phase === 'play', ready = live && view.stage.ready === slot;
+  $('[data-key="swing"]')?.classList.toggle('now', ready);
+  if (g?.id === 'pingpong') {
+    if (view.stage.mine) sendPaddle(view.stage.mine.w);
+    if (ready && !ticked) buzz(8); // 圈圈合上,輕震一下
+    ticked = ready;
+    const { next } = g.players[slot];
+    $('[data-key="high"]')?.classList.toggle('now', next === 'lob');
+    $('[data-key="short"]')?.classList.toggle('now', next === 'drop');
+  }
   if (g?.id === 'boxing') {
     const me = g.players[slot], foe = g.players[1 - slot];
     [me.hp, me.st, foe.hp].forEach((n, i) => { bars[i].style.transform = `scaleX(${Math.max(0, n) / 100})`; });
@@ -288,7 +325,7 @@ $('#motion').onclick = async () => {
 
 function onMotion(e) {
   const a = e.acceleration, g = e.accelerationIncludingGravity;
-  if (!a || a.x === null || !g || state?.phase !== 'play' || !['pingpong', 'badminton'].includes(state.game)) return;
+  if (!a || a.x === null || !g || state?.phase !== 'play' || state.game !== 'badminton') return;
   const force = Math.hypot(a.x, a.y, a.z);
   if (force < 14 || performance.now() - lastSwing < 420) return;
   lastSwing = performance.now();

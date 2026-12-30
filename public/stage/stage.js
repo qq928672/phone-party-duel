@@ -12,6 +12,7 @@ import { Fx, Ribbon } from './fx.js';
 import { Motion } from './motion.js';
 import { Lanes, SplitPass, laneX } from './lanes.js';
 import { BOARD } from '../games/darts.js';
+import { RANGE } from '../games/pingpong.js';
 
 const FOV = 27;
 // w,h: 一定要入鏡的範圍(公尺), y: 注視高度, tilt: 俯角
@@ -37,8 +38,8 @@ const GAIN = {
 
 /** 手機的個人視角:站在自己選手的斜後方。x 以自己這側為正;h,v 為水平與垂直視角下限。 */
 const OWN = {
-  // 桌球是第一人稱:back 眼睛比身體退後多少,look 看向網子附近
-  pingpong: { first: true, back: 0.3, y: 1.58, z: -0.2, look: [-0.5, 0.74, -0.06], h: 58, v: 62 },
+  // 桌球是第一人稱:只看得到自己的球拍
+  pingpong: { first: true, eye: [2.85, 1.62], look: [0.1, 0.86], h: 58, v: 58 },
   badminton: { eye: [5.5, 2.9, 3.0], look: [0.2, 1.95, -0.3], h: 58, v: 46, follow: 0.8 },
   boxing: { eye: [2.0, 1.72, 1.75], look: [-0.12, 1.08, 0], h: 50, v: 42, follow: 0 },
 };
@@ -109,6 +110,10 @@ export class Stage {
     }
     this.buildBalls();
     this.lanes = new Lanes(this.scene);
+    if (this.lite) { // 第一人稱的球拍:每隊一支,跟著手指走
+      this.paddles = this.teams.pingpong.map((a) => a.tool.clone());
+      for (const p of this.paddles) { p.visible = false; this.scene.add(p); }
+    }
     this.trail = new Ribbon(this.scene, 16, 0.1);
     this.arcs = [0, 1].map(() => new Ribbon(this.scene, 11, 0.26));
     this.reset();
@@ -145,26 +150,52 @@ export class Stage {
     this.marker.rotation.x = -Math.PI / 2;
     this.marker.position.y = 0.035;
     this.scene.add(this.ball, this.shuttle, this.marker);
-    this.cue = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
-    this.cue.renderOrder = 7;
-    this.scene.add(this.cue);
+    // 時機圈:cue 往內縮的大圈, goal 固定的目標圈, glow 合上時整片亮起來;都有深色外框,任何背景都看得清楚
+    const hoop = (inner, outer, order, color = '#ffffff') => {
+      const m = new THREE.Mesh(inner ? new THREE.RingGeometry(inner, outer, 64) : new THREE.CircleGeometry(outer, 48), new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+      m.renderOrder = order;
+      return m;
+    };
+    this.cue = new THREE.Group();
+    this.cueRim = hoop(0.76, 1.05, 6, '#0a0b10');
+    this.cueRing = hoop(0.81, 1, 7);
+    this.cue.add(this.cueRim, this.cueRing);
+    this.goal = new THREE.Group();
+    this.goalRing = hoop(0.84, 1, 7);
+    this.glow = hoop(0, 0.84, 6);
+    this.goal.add(hoop(0.79, 1.05, 6, '#0a0b10'), this.goalRing, this.glow);
+    this.goal.visible = false;
+    this.scene.add(this.cue, this.goal);
   }
 
   /** 縮圈提示:圈縮到球上 = 該揮拍了。 */
   moveCue(game) {
-    const { cue } = this;
-    cue.visible = false;
+    const { cue, goal } = this;
+    cue.visible = goal.visible = false;
     this.ready = null;
     if (game.state !== 'rally') return;
     const slot = 1 - (game.id === 'pingpong' ? game.path.shooter : game.last);
     let gap, now;
-    if (game.id === 'pingpong') {
-      const { path } = game, s = path.segs.at(-1);
+    if (game.id === 'pingpong') { // 目標圈標出球會到哪裡,外圈縮到跟它一樣大 = 球到了
+      const { path } = game;
+      if (!this.lite || slot !== this.slot || path.missed) return;
       gap = path.tc - path.t;
-      now = Math.abs(gap) < 0.09;
-      if (gap > 0.62 || gap < -0.12) return;
-      cue.position.set(path.contact, s.z0 + s.vz * s.T - (s.g * s.T * s.T) / 2, 0.06);
-      cue.scale.setScalar(0.085 + Math.max(0, gap) * 0.62);
+      if (gap > 1.1) return;
+      now = gap < 0.09;
+      const size = 0.135, on = Math.abs((this.mine?.w ?? 0) - path.wb) < 0.2;
+      goal.visible = cue.visible = true;
+      goal.position.set(path.contact, path.zc, path.wb);
+      cue.position.copy(goal.position);
+      goal.scale.setScalar(size * (now ? 1.18 : 1));
+      cue.scale.setScalar(size + Math.min(0.32, Math.max(0, gap) * 0.45));
+      this.goalRing.material.color.set(on ? '#7dff9b' : '#ffffff'); // 拍子已經擋在正確位置:變綠
+      this.glow.material.color.set(on ? '#7dff9b' : '#ffffff');
+      this.glow.material.opacity = now ? 0.6 : on ? 0.2 : 0.06;
+      this.cueRing.material.color.set(now ? '#ffffff' : '#ffd02e');
+      this.cueRing.material.opacity = Math.min(1, (1.1 - gap) * 5);
+      this.cueRim.material.opacity = this.cueRing.material.opacity * 0.6;
+      this.ready = now ? slot : null;
+      return;
     } else {
       const p = game.players[slot], b = game.shuttle, side = slot ? 1 : -1;
       if (b.x * side < 0) return;
@@ -177,8 +208,9 @@ export class Stage {
     }
     cue.visible = true;
     this.ready = now ? slot : null; // 手機按鈕亮起來用
-    cue.material.color.set(now ? '#ffffff' : TEAM[slot].css);
-    cue.material.opacity = now ? 1 : 0.85 * (1 - gap / 0.62);
+    this.cueRing.material.color.set(now ? '#ffffff' : TEAM[slot].css);
+    this.cueRing.material.opacity = now ? 1 : 1 - (gap / 0.62) * 0.8;
+    this.cueRim.material.opacity = this.cueRing.material.opacity * 0.6;
   }
 
   reset() {
@@ -188,12 +220,15 @@ export class Stage {
     this.arcs?.forEach((a) => a.clear());
     (this.motion ??= new Motion()).reset();
     this.vis = this.motion.vis;
+    this.hand = { d: 1.7, h: 1.02, swing: 9, shooter: null }; this.mine = null; this.finger = null;
     this.kick = 0; this.shake = 0; this.flash = 0; this.heat = null; this.party = null; this.close = 0;
   }
 
   /** 遊戲事件 → 特效。 */
   event(ev, game) {
     const id = game?.id, fx = this.lite && OWN[id]?.first ? this.nearFx(ev.slot) : this.fx, team = TEAM[ev.slot], x = ev.x + (id === 'darts' ? laneX(ev.slot) : 0), y = ev.z;
+    this.fx.side = ev.w ?? 0;
+    this.fx.front = this.lite && OWN[id]?.first ? 0 : 1;
     if (ev.e === 'award') {
       fx.word(ev.text, x, y - 0.5, '#ffe27a', 0.3);
       fx.flare(x, y, 2.4, { life: 0.5, color: 0xffd34d, power: 1.6 });
@@ -281,7 +316,8 @@ export class Stage {
     this.split.width = this.canvas.clientWidth;
     if (game.id === 'darts') return this.drawDarts(game, { dt, sdt, time, area, calm });
     const pos = this.moveBall(game);
-    this.cue.visible = false;
+    this.cue.visible = this.goal.visible = false;
+    if (this.lite) this.holdPaddle(game, dt);
     if (game.id === 'pingpong' || game.id === 'badminton') this.moveCue(game);
     this.moveAthletes(game, sdt, time);
     this.arena.update(dt, time);
@@ -300,7 +336,7 @@ export class Stage {
   }
 
   drawDarts(game, { dt, sdt, time, area, calm }) {
-    this.cue.visible = this.ball.visible = this.shuttle.visible = this.marker.visible = false;
+    this.cue.visible = this.goal.visible = this.ball.visible = this.shuttle.visible = this.marker.visible = false;
     const flight = this.lanes.update(game, sdt, time, area, this.canvas.clientHeight, calm, this.lite ? (game.winner === null ? game.turn : this.slot) : null);
     this.split.views = this.lanes.views;
     this.trail.width = 0.035;
@@ -352,20 +388,45 @@ export class Stage {
     this.lens(o, area, 0.5);
   }
 
-  /** 從自己的眼睛看出去:跟著走位移動,球高時抬頭。 */
+  /** 從自己的眼睛看出去:鏡頭固定,手指和球拍的對應才不會飄。 */
   eyeCamera(game, dt, time, area) {
-    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, L = this.look, me = Math.abs(game.players[this.slot].x), ball = this.ball.position;
-    const up = THREE.MathUtils.clamp((ball.y - 1.25) * 0.55, 0, 0.6), k = L.dist ? 1 - Math.exp(-9 * dt) : 1;
+    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, L = this.look, [ex, ey] = o.eye, [lx, ly] = o.look;
     L.dist = 1;
-    L.x += (me - L.x) * k;
-    L.y += (up - L.y) * (L.y === 1 ? 1 : k * 0.7);
     const amp = this.calm.matches ? 0 : this.shake * 0.012, jx = Math.sin(time * 97) * amp, jy = Math.cos(time * 83) * amp;
-    const [lx, ly, lz] = o.look;
-    c.position.set(s * (L.x + o.back), o.y + jy, o.z + jx);
-    c.lookAt(s * (L.x - 2 + lx), ly + L.y + jy, lz + jx);
+    c.position.set(s * ex, ey + jy, jx);
+    c.lookAt(s * lx, ly + jy, jx);
     this.faceCrowd(-s, 0, 0);
     this.arena.depth(4.5);
     this.lens(o, area, 0.06);
+  }
+
+  /** 自己的球拍:在手指正上方,球快到時高度自動對準。finger 為畫面座標 -1..1;結果放在 mine.w。 */
+  holdPaddle(game, dt) {
+    const first = Boolean(OWN[game.id]?.first);
+    this.paddles.forEach((m, slot) => { m.visible = first && slot === this.slot; });
+    if (!first) return;
+    const s = this.slot ? 1 : -1, m = this.paddles[this.slot], H = this.hand, c = this.camera, { path } = game, { clamp, lerp, smoothstep } = THREE.MathUtils;
+    const mine = game.state === 'rally' && path.shooter !== this.slot, gap = mine ? path.tc - path.t : 9;
+    H.d += ((mine && !path.missed ? Math.abs(path.contact) : 1.66) - H.d) * (1 - Math.exp(-9 * dt));
+    this.mine ??= { w: game.players[this.slot].w };
+    let h = 1.0;
+    if (this.finger) {
+      const ray = new THREE.Vector3(this.finger.x, this.finger.y, 0.5).unproject(c).sub(c.position), k = (s * H.d - c.position.x) / ray.x;
+      this.mine.w = clamp(c.position.z + ray.z * k, -RANGE, RANGE);
+      h = clamp(c.position.y + ray.y * k + 0.13, 0.9, 1.6);
+    }
+    H.h += (h - H.h) * (1 - Math.exp(-28 * dt));
+    // 擊球:手機先演出來,不等大螢幕回報
+    if (path && path.shooter === this.slot && H.shooter !== this.slot && H.swing > 0.3) H.swing = 0;
+    H.shooter = path ? path.shooter : null;
+    H.swing += dt;
+    const near = 1 - smoothstep(gap, 0, 0.22), push = H.swing < 0.34 ? Math.sin(Math.PI * Math.sqrt(H.swing / 0.34)) : 0;
+    const w = mine && Math.abs(path.wb - this.mine.w) < 0.25 ? lerp(this.mine.w, path.wb, near * 0.6) : this.mine.w;
+    const flat = 1 - smoothstep(H.d, 1.05, 1.5), tilt = lerp(0.12, 1.15, flat) + push * 0.55; // 網前短球:拍子放平,不切進桌子
+    const y = new THREE.Vector3(-s * Math.sin(tilt), Math.cos(tilt), s * 0.22 * (1 - flat)).normalize();
+    const x = new THREE.Vector3(s, 0, 0).addScaledVector(y, -s * y.x).normalize(), z = new THREE.Vector3().crossVectors(x, y);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    m.position.set(s * (H.d - push * 0.24), lerp(H.h, path?.zc ?? 1, mine && !path.missed ? near : 0) + push * 0.06, w).addScaledVector(y, -0.165);
   }
 
   /** 觀眾席轉到鏡頭看過去的那一面。 */
@@ -385,6 +446,7 @@ export class Stage {
     c.setViewOffset(W, H, W / 2 - (area.x + area.w / 2), H / 2 - (area.y + area.h / 2), W, H);
     c.updateMatrixWorld();
     this.cue.quaternion.copy(c.quaternion);
+    this.goal.quaternion.copy(c.quaternion);
   }
 
   moveBall(game) {
@@ -393,7 +455,7 @@ export class Stage {
     if (game.id === 'pingpong') {
       const b = game.ball(), last = this.ball.position;
       const vx = b.x - last.x, vy = b.z - last.y, v = Math.min(1, Math.hypot(vx, vy) * 4);
-      last.set(b.x, b.z, 0);
+      last.set(b.x, b.z, b.w);
       this.ball.rotation.z = Math.atan2(vy, vx);
       this.ball.scale.set(1 + v * 0.55, 1 - v * 0.18, 1 - v * 0.18); // 速度感:沿飛行方向拉長
       this.marker.visible = false;
@@ -425,7 +487,7 @@ export class Stage {
       const vis = this.vis[slot], p = game.players[slot];
       // 揮擊殘影
       const first = this.lite && slot === this.slot && Boolean(OWN[game.id].first);
-      a.firstPerson(first);
+      a.root.visible = !first; // 第一人稱只看得到自己的球拍
       const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : !first && p.swing < 0.2;
       const arc = this.arcs[slot];
       arc.material.uniforms.color.value.setHex(TEAM[slot].main).multiplyScalar(1.7);

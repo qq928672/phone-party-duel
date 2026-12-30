@@ -1,9 +1,11 @@
 // 電腦選手:單人模式的對手,也用在大廳示範畫面與自動測試。
-// error: 揮拍時機誤差倍率, run: 跑速, hit: 出手機率, pace: 出拳間隔倍率, guard: 看到對手出拳時的防禦機率
+// error: 飛鏢的誤差倍率, reach: 桌球接歪的倍率, run: 跑速, hit: 出手機率, pace: 出拳間隔倍率, guard: 看到對手出拳時的防禦機率
+import { RANGE } from './pingpong.js';
+
 export const LEVELS = {
-  easy: { name: '簡單', error: 2, run: 0.55, hit: 0.72, pace: 2, guard: 0 },
-  normal: { name: '普通', error: 1, run: 0.9, hit: 0.9, pace: 1, guard: 0 },
-  hard: { name: '困難', error: 0.55, run: 1, hit: 0.98, pace: 0.75, guard: 0.45 },
+  easy: { name: '簡單', error: 2, reach: 1.02, run: 0.55, hit: 0.72, pace: 2, guard: 0 },
+  normal: { name: '普通', error: 1, reach: 0.88, run: 0.9, hit: 0.9, pace: 1, guard: 0 },
+  hard: { name: '困難', error: 0.55, reach: 0.72, run: 1, hit: 0.98, pace: 0.75, guard: 0.45 },
 };
 export class Bot {
   constructor(slot, rng = Math.random, level = 'normal') { this.slot = slot; this.rng = rng; this.skill = LEVELS[level]; this.wait = 0; this.plan = null; this.hold = false; }
@@ -22,12 +24,12 @@ export class Bot {
     const { path } = game;
     if (game.state !== 'rally' || path.shooter === this.slot) return;
     if (this.plan?.path !== path) {
-      this.plan = { path, at: path.tc + (this.rng() + this.rng() - 1) * (0.1 + game.rally * 0.012) * this.skill.error, high: path.segs.at(-1).z0 + 0.4 };
+      const off = (this.rng() + this.rng() - 1) * (0.24 + game.rally * 0.02) * this.skill.reach; // 接歪多少
+      this.plan = { path, w: path.wb + off + (this.rng() - 0.5) * 0.16, from: game.players[this.slot].tw };
+      this.swipe(game, path.zc > 1.2 ? ['right'] : ['right', 'right', 'right', 'up', 'down']);
     }
-    if (path.t >= this.plan.at) {
-      this.plan.at = Infinity;
-      this.swipe(game, game.ball().z > 1.2 ? ['down'] : ['right', 'right', 'right', 'up', 'down']);
-    }
+    const k = Math.min(1, Math.max(0, path.t / path.tc - 0.25) / 0.6); // 看清楚落點才移動
+    game.input(this.slot, { k: 'aim', x: (this.plan.from + (this.plan.w - this.plan.from) * k * k * (3 - 2 * k)) / RANGE, y: 0 });
   }
 
   badminton(game) {

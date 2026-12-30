@@ -31,7 +31,7 @@ function keys(pose, t, list) {
 /** 擊球:拍面中心正好在球上,往前送,再順勢收拍、回到準備。hit = { age, x, y } 為相對選手的擊球點。 */
 function strike(pose, hit, contact, through, follow) {
   const rest = { ...pose };
-  mix(pose, { ...contact, touch: 1, nx: hit.x * 0.8, ny: hit.y - 1.3, nz: -pose.z * 0.6 }, 1);
+  mix(pose, { ...contact, touch: 1, nx: hit.x * 0.8, ny: hit.y - 1.3, nz: ((hit.z ?? 0) - pose.z) * 0.6 }, 1);
   keys(pose, hit.age, [[0.02, 0.09, { ...through, touch: 0 }], [0.08, 0.17, follow], [0.27, SWING - 0.27, rest]]);
 }
 function whiff(pose, t, follow) {
@@ -69,7 +69,7 @@ export function pingpong(g, slot, vis, time) {
   const p = g.players[slot], b = Math.sin(time * 5.5 + slot * 2);
   // 準備:兩腳比肩寬、膝蓋彎、上身前傾,雙手都在肚子前面;身體站在球的左邊,揮拍才有空間
   const pose = {
-    ...BASE, x: p.x, z: -0.4, crouch: 0.72 + b * 0.035, lean: 0.52, hipX: -0.05, twist: -0.12, nx: 0.36, ny: -0.24, nz: 0.13, gx: 0.8, gy: 0.5, gz: -0.05, px: 0.2, py: 0, pz: 1,
+    ...BASE, x: p.x, z: p.w - 0.4, crouch: 0.72 + b * 0.035, lean: 0.52, hipX: -0.05, twist: -0.12, nx: 0.36, ny: -0.24, nz: 0.13, gx: 0.8, gy: 0.5, gz: -0.05, px: 0.2, py: 0, pz: 1,
     fx: 0.3, fy: -0.25, fz: -0.15, ax: -0.3, az: 0.22, bx: 0.28, bz: -0.2, ay: Math.max(0, b) * 0.015, by: Math.max(0, -b) * 0.015,
   };
   const sp = clamp(Math.abs(vis.v ?? 0) / 1.6 - 0.12), step = Math.sin((vis.walk ?? 0) * 7); // 小碎步
@@ -85,7 +85,7 @@ export function pingpong(g, slot, vis, time) {
   }
   if (g.state === 'serve' && g.server === slot) { // 球托在另一隻手的掌心上
     const ball = g.ball();
-    mix(pose, { z: -0.12, nx: -0.08, ny: -0.22, nz: 0.36, gx: -0.1, gy: 0.75, gz: 0.4, px: 1, py: -0.2, pz: 0, twist: -0.75, fx: Math.abs(p.x - ball.x) - 0.17, fy: -0.24, fz: 0.12, lean: 0.5, crouch: 0.6 }, 1);
+    mix(pose, { z: ball.w - 0.12, nx: -0.08, ny: -0.22, nz: 0.36, gx: -0.1, gy: 0.75, gz: 0.4, px: 1, py: -0.2, pz: 0, twist: -0.75, fx: Math.abs(p.x - ball.x) - 0.17, fy: -0.24, fz: 0.12, lean: 0.5, crouch: 0.6 }, 1);
   }
   const kind = p.kind === 'pop' ? 'drive' : p.kind, follow = TT.follow[kind] ?? TT.follow.drive;
   if (vis.hit) strike(pose, vis.hit, vis.hit.y > 1.25 ? TT.hitHigh : vis.hit.x > 0.6 ? TT.hitShort : TT.hit, TT.through[kind] ?? TT.through.drive, follow);

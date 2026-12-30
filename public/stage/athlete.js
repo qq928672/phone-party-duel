@@ -121,7 +121,7 @@ export class Athlete {
     this.tool = new THREE.Group();
     this.tipLength = 0;
     if (gear === 'paddle') {
-      add(this.tool, limb(0.016, 0.014, 0.1, 10), mat(0x9a6536, 0.5), [0, -0.03, 0]);
+      add(this.tool, limb(0.016, 0.014, 0.13, 10), mat(0x9a6536, 0.5), [0, -0.01, 0]);
       const blade = new THREE.CylinderGeometry(0.095, 0.095, 0.014, 36);
       blade.rotateZ(Math.PI / 2);
       add(this.tool, blade, mat(0xb98a55, 0.5), [0, 0.165, 0], [1, 1.1, 1]);
@@ -202,7 +202,6 @@ export class Athlete {
     const [near, far] = this.arms, glove = this.gear === 'glove', palm = glove ? 0.112 : 0.052;
     const foe = env.foe ? this.fromFoe(p, env.foe) : [], soft = env.yields ? this.fromFoe(p, env.yields) : [];
     const g = v[4].set(p.gx, p.gy, p.gz).normalize().clone();
-    if (this.fp) g.set(g.x * 0.6, g.y + 0.35, g.z).normalize(); // 第一人稱:球拍立起來,看得到拍面
     const held = [];
     for (const arm of [near, far]) {
       const isNear = arm === near, side = arm.side;
@@ -211,9 +210,8 @@ export class Athlete {
       const hand = new THREE.Vector3(center.x + hx, center.y + hy, hz);
       if (isNear && p.touch > 0.001 && env.ball) { // 觸球:拍面中心對準球
         const dir = this.slot ? -1 : 1;
-        hand.lerp(v[6].set((env.ball.x - p.x) * dir, env.ball.y - p.y, -p.z).addScaledVector(g, -this.tipLength), p.touch);
+        hand.lerp(v[6].set((env.ball.x - p.x) * dir, env.ball.y - p.y, (env.ball.z ?? 0) - p.z).addScaledVector(g, -this.tipLength), p.touch);
       }
-      if (this.fp && isNear) { hand.y -= Math.max(0, hand.y - 1.18) * 0.6 * (1 - p.touch); hand.z += 0.1 * (1 - p.touch); } // 收拍不擋住對手和球
       const reach = () => { const d = v[5].subVectors(hand, shoulder); if (d.length() > UPPER + FORE - 0.006) hand.copy(shoulder).addScaledVector(d.normalize(), UPPER + FORE - 0.006); };
       const walls = [...own, ...(glove ? [] : legs), ...held, ...soft];
       for (let i = 0; i < 3; i++) {
@@ -227,11 +225,6 @@ export class Athlete {
       const elbow = this.fold(arm, shoulder, hand, pole, own);
       this.span(arm.upper, shoulder, elbow);
       this.span(arm.fore, elbow, hand);
-      if (this.fp && isNear) { // 第一人稱:手臂從畫面右下角伸進來,不露出手肘
-        const root = v[6].set(-0.1, 0.8, 0.66);
-        this.span(arm.fore, root, hand);
-        arm.fore.scale.set(0.8, root.distanceTo(hand) / FORE, 0.8);
-      }
       arm.hand.position.copy(hand);
       arm.elbow = elbow;
       if (glove) arm.hand.rotation.z = Math.atan2(hand.y - elbow.y, hand.x - elbow.x);
@@ -241,7 +234,7 @@ export class Athlete {
     if (this.tipLength) {
       const y = g, x = v[5];
       if (this.gear === 'paddle') {
-        const face = this.fp ? v[6].set(1, 0, -0.25) : v[6].set(p.px, p.py, p.pz);
+        const face = v[6].set(p.px, p.py, p.pz);
         x.copy(face).addScaledVector(y, -face.dot(y));
       }
       else x.crossVectors(y, v[6].set(0, 0, 1));
@@ -263,14 +256,6 @@ export class Athlete {
     const dir = this.slot ? -1 : 1;
     const map = ({ x, y, z }) => new THREE.Vector3((x - p.x) * dir, y - p.y, z - p.z);
     return solids.map((c) => ({ a: map(c.a), b: map(c.b), r: c.r }));
-  }
-
-  /** 第一人稱:只留自己的手臂、手和球拍。 */
-  firstPerson(on) {
-    if (this.fp === on) return;
-    this.fp = on;
-    this.arms[0].fore.scale.setScalar(1);
-    for (const m of [this.torso, this.head, this.arms[0].upper, this.arms[1].upper, ...this.legs.flatMap((l) => [l.thigh, l.shin, l.foot])]) m.visible = !on;
   }
 
   /** 給對手用:body 身體、fists 手套與前臂,世界座標。 */

@@ -24,6 +24,7 @@ export class View {
     if (!Object.hasOwn(GAMES, d?.id)) return;
     if (this.game?.id !== d.id || this.at - d.at > 1.5) { this.game = GAMES[d.id].make(); this.stage.reset?.(); this.at = d.at; }
     Object.assign(this.game, d.game);
+    this.keepHand();
     this.run = d.run;
     this.heard = performance.now();
     const ahead = this.at - d.at;
@@ -37,6 +38,12 @@ export class View {
     this.game.events.length = 0; // 事件只聽大螢幕的
   }
 
+  /** 自己的球拍以手指為準,不等大螢幕繞一圈回來。 */
+  keepHand() {
+    const { mine, slot } = this.stage;
+    if (mine && this.game.id === 'pingpong') this.game.players[slot].tw = mine.w;
+  }
+
   clear() { if (this.game) { this.game = null; this.stage.reset(); } }
 
   draw(now, area) {
@@ -44,6 +51,7 @@ export class View {
     this.last = now;
     if (!this.game) return;
     const sdt = this.feel.step(dt);
+    this.keepHand();
     if (this.run && now - this.heard < 400) { // 太久沒消息就停住等
       this.acc += sdt;
       while (this.acc >= STEP) { this.acc -= STEP; this.at += STEP; if (this.game.winner === null) this.game.step(STEP); }

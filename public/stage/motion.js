@@ -15,7 +15,7 @@ export class Motion {
     const boxing = game?.id === 'boxing', racket = game?.id === 'pingpong' || game?.id === 'badminton';
     if (racket && (ev.e === 'hit' || ev.e === 'smash')) {
       const p = game.players[ev.slot];
-      this.vis[ev.slot].hit = { age: 0, x: (ev.x - p.x) * (ev.slot ? -1 : 1), y: ev.z - (p.y || 0), ball: { x: ev.x, y: ev.z } };
+      this.vis[ev.slot].hit = { age: 0, x: (ev.x - p.x) * (ev.slot ? -1 : 1), y: ev.z - (p.y || 0), z: ev.w ?? 0, ball: { x: ev.x, y: ev.z, z: ev.w ?? 0 } };
     }
     if (boxing && ['punch', 'smash', 'block'].includes(ev.e)) {
       const foe = this.vis[1 - ev.slot];

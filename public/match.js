@@ -6,7 +6,7 @@ import { Darts } from './games/darts.js';
 import { Bot, LEVELS } from './games/bots.js';
 
 export const GAMES = {
-  pingpong: { name: '桌球', make: () => new PingPong(), rule: '先得 7 分', tip: '圈圈縮到球上時,在手機上按「揮拍」' },
+  pingpong: { name: '桌球', make: () => new PingPong(), rule: '先得 7 分', tip: '手指在手機上滑,把球拍移到圈圈上,碰到球就打回去' },
   badminton: { name: '羽球', make: () => new Badminton(), rule: '先得 7 分', tip: '會自動跑位。球靠近、圈圈變白時按「揮拍」' },
   boxing: { name: '拳擊', make: () => new Boxing(), rule: '三回合兩勝', tip: '左拳、右拳連打,按住「防禦」擋下來' },
   darts: { name: '飛鏢', make: () => new Darts(), rule: '五輪比總分', tip: '按住瞄準,準心晃到目標上時放開' },
@@ -142,6 +142,7 @@ export class Match {
       score: this.game ? [this.game.score[slot], this.game.score[1 - slot]] : null,
       count: this.phase === 'countdown' ? Math.max(1, Math.ceil(this.timer)) : 0,
       prompt: this.phase === 'play' ? this.game.prompt(slot) : '',
+      serving: this.phase === 'play' && this.game.state === 'serve' && this.game.server === slot,
       turn: this.game?.turn === undefined ? null : this.game.turn === slot && this.game.state === 'aim', // 輪流制才有
       result: this.result && (this.result.winner === slot ? 'win' : 'lose'),
     };
