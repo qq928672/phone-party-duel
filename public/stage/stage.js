@@ -150,20 +150,19 @@ export class Stage {
     this.marker.rotation.x = -Math.PI / 2;
     this.marker.position.y = 0.035;
     this.scene.add(this.ball, this.shuttle, this.marker);
-    // 時機圈:cue 往內縮的大圈, goal 固定的目標圈, glow 合上時整片亮起來;都有深色外框,任何背景都看得清楚
+    // 時機圈:cue 往內縮的圈, goal 固定的目標圈;細線加淡淡的深色外框,看得清楚又不擋畫面
     const hoop = (inner, outer, order, color = '#ffffff') => {
-      const m = new THREE.Mesh(inner ? new THREE.RingGeometry(inner, outer, 64) : new THREE.CircleGeometry(outer, 48), new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+      const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 64), new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
       m.renderOrder = order;
       return m;
     };
     this.cue = new THREE.Group();
-    this.cueRim = hoop(0.76, 1.05, 6, '#0a0b10');
-    this.cueRing = hoop(0.81, 1, 7);
+    this.cueRim = hoop(0.81, 1.03, 6, '#0a0b10');
+    this.cueRing = hoop(0.84, 1, 7);
     this.cue.add(this.cueRim, this.cueRing);
     this.goal = new THREE.Group();
     this.goalRing = hoop(0.84, 1, 7);
-    this.glow = hoop(0, 0.84, 6);
-    this.goal.add(hoop(0.79, 1.05, 6, '#0a0b10'), this.goalRing, this.glow);
+    this.goal.add(this.goalRing);
     this.goal.visible = false;
     this.scene.add(this.cue, this.goal);
   }
@@ -182,18 +181,16 @@ export class Stage {
       gap = path.tc - path.t;
       if (gap > 1.1) return;
       now = gap < 0.09;
-      const size = 0.135, on = Math.abs((this.mine?.w ?? 0) - path.wb) < 0.2;
+      const size = 0.095, on = Math.abs((this.mine?.w ?? 0) - path.wb) < 0.2, color = on ? '#7dff9b' : '#ffd02e'; // 拍子擋對位置就變綠
       goal.visible = cue.visible = true;
       goal.position.set(path.contact, path.zc, path.wb);
       cue.position.copy(goal.position);
-      goal.scale.setScalar(size * (now ? 1.18 : 1));
-      cue.scale.setScalar(size + Math.min(0.32, Math.max(0, gap) * 0.45));
-      this.goalRing.material.color.set(on ? '#7dff9b' : '#ffffff'); // 拍子已經擋在正確位置:變綠
-      this.glow.material.color.set(on ? '#7dff9b' : '#ffffff');
-      this.glow.material.opacity = now ? 0.6 : on ? 0.2 : 0.06;
-      this.cueRing.material.color.set(now ? '#ffffff' : '#ffd02e');
-      this.cueRing.material.opacity = Math.min(1, (1.1 - gap) * 5);
-      this.cueRim.material.opacity = this.cueRing.material.opacity * 0.6;
+      goal.scale.setScalar(size);
+      cue.scale.setScalar(size + Math.min(0.1, Math.max(0, gap) * 0.14));
+      this.goalRing.material.color.set(color);
+      this.cueRing.material.color.set(color);
+      this.goalRing.material.opacity = this.cueRing.material.opacity = Math.min(1, (1.1 - gap) * 5);
+      this.cueRim.material.opacity = this.cueRing.material.opacity * 0.4;
       this.ready = now ? slot : null;
       return;
     } else {
@@ -204,13 +201,13 @@ export class Stage {
       gap = Math.max(0, d - 1.05) / 3;
       if (gap > 0.62) return;
       cue.position.set(b.x, b.z, 0.06);
-      cue.scale.setScalar(0.2 + gap * 1.5);
+      cue.scale.setScalar(0.2 + gap * 0.8);
     }
     cue.visible = true;
     this.ready = now ? slot : null; // 手機按鈕亮起來用
     this.cueRing.material.color.set(now ? '#ffffff' : TEAM[slot].css);
     this.cueRing.material.opacity = now ? 1 : 1 - (gap / 0.62) * 0.8;
-    this.cueRim.material.opacity = this.cueRing.material.opacity * 0.6;
+    this.cueRim.material.opacity = this.cueRing.material.opacity * 0.4;
   }
 
   reset() {
