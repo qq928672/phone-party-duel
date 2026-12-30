@@ -38,7 +38,8 @@ export class Ribbon {
       const k = Math.min(i, q.length - 1), a = q[Math.max(0, k - 1)], b = q[Math.min(q.length - 1, k + 1)], c = q[k];
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, t = (k + 1) / q.length;
       const w = (this.width * t) / 2, nx = (-dy / len) * w, ny = (dx / len) * w;
-      pos.set([c.x + nx, c.y + ny, c.z, c.x - nx, c.y - ny, c.z], i * 6);
+      if (this.flat) pos.set([c.x, c.y, c.z + w, c.x, c.y, c.z - w], i * 6); // 順著球的方向看時,殘影要攤平才看得到
+      else pos.set([c.x + nx, c.y + ny, c.z, c.x - nx, c.y - ny, c.z], i * 6);
       alpha[i * 2] = alpha[i * 2 + 1] = t * t * 0.65 * c.s;
     }
     this.mesh.geometry.attributes.position.needsUpdate = true;

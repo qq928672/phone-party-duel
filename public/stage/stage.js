@@ -37,7 +37,8 @@ const GAIN = {
 
 /** 手機的個人視角:站在自己選手的斜後方。x 以自己這側為正;h,v 為水平與垂直視角下限。 */
 const OWN = {
-  pingpong: { eye: [4.35, 2.1, 2.5], look: [0.12, 0.9, -0.2], h: 50, v: 36, follow: 0.6 },
+  // 桌球是第一人稱:back 眼睛比身體退後多少,look 看向網子附近
+  pingpong: { first: true, back: 0.3, y: 1.58, z: -0.2, look: [-0.5, 0.74, -0.06], h: 58, v: 62 },
   badminton: { eye: [5.5, 2.9, 3.0], look: [0.2, 1.95, -0.3], h: 58, v: 46, follow: 0.8 },
   boxing: { eye: [2.0, 1.72, 1.75], look: [-0.12, 1.08, 0], h: 50, v: 42, follow: 0 },
 };
@@ -192,7 +193,7 @@ export class Stage {
 
   /** 遊戲事件 → 特效。 */
   event(ev, game) {
-    const { fx } = this, id = game?.id, team = TEAM[ev.slot], x = ev.x + (id === 'darts' ? laneX(ev.slot) : 0), y = ev.z;
+    const id = game?.id, fx = this.lite && OWN[id]?.first ? this.nearFx(ev.slot) : this.fx, team = TEAM[ev.slot], x = ev.x + (id === 'darts' ? laneX(ev.slot) : 0), y = ev.z;
     if (ev.e === 'award') {
       fx.word(ev.text, x, y - 0.5, '#ffe27a', 0.3);
       fx.flare(x, y, 2.4, { life: 0.5, color: 0xffd34d, power: 1.6 });
@@ -285,6 +286,7 @@ export class Stage {
     this.moveAthletes(game, sdt, time);
     this.arena.update(dt, time);
     this.fx.update(dt);
+    this.trail.flat = this.lite && Boolean(OWN[game.id].first);
     if (this.lite) this.ownCamera(game, dt, time, area);
     else this.moveCamera(game, pos, dt, time, area);
 
@@ -319,9 +321,22 @@ export class Stage {
     else this.composer.render(dt);
   }
 
+  /** 第一人稱時,自己這邊的特效離眼睛很近:縮小,文字移到桌子上方。 */
+  nearFx(slot) {
+    const { fx } = this, k = 0.4, ahead = this.slot ? -1.5 : 1.5;
+    if (slot !== this.slot) return { flare: (...a) => fx.flare(...a), burst: (...a) => fx.burst(...a), puff: (...a) => fx.puff(...a), party: (...a) => fx.party(...a), word: (t, x, y, c, s) => fx.word(t, x, y, c, s * 0.8) };
+    return {
+      flare: (x, y, size, o) => fx.flare(x, y, size * k, o),
+      burst: (x, y, n, o = {}) => fx.burst(x, y, Math.ceil(n * 0.6), { ...o, size: (o.size ?? 0.016) * 0.6 }),
+      puff() {}, party: (...a) => fx.party(...a),
+      word: (t, x, y, c, s) => fx.word(t, x + ahead, 1.62, c, s * 0.6),
+    };
+  }
+
   ownCamera(game, dt, time, area) {
-    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, W = this.canvas.clientWidth, H = this.canvas.clientHeight, L = this.look;
-    const me = game.id === 'boxing' ? 0 : (game.players[this.slot].x * s - (game.id === 'pingpong' ? 1.95 : 2.3)) * o.follow;
+    if (OWN[game.id].first) return this.eyeCamera(game, dt, time, area);
+    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, L = this.look;
+    const me = game.id === 'boxing' ? 0 : (game.players[this.slot].x * s - 2.3) * o.follow;
     if (!L.dist) L.x = me;
     L.dist = 1;
     L.x += (me - L.x) * (1 - Math.exp(-5 * dt));
@@ -331,11 +346,39 @@ export class Stage {
     c.position.set(s * (lx + (ex - lx) * push + L.x) + jx, ly + (ey - ly) * push + jy, lz + (ez - lz) * push);
     c.lookAt(s * (lx + L.x * 0.6) + jx * 0.5, ly + jy * 0.5, lz);
     // 觀眾席轉到鏡頭正前方
-    const dx = -s * (ex - lx), dz = lz - ez, n = Math.hypot(dx, dz), back = this.arena.back, off = game.id === 'badminton' ? 1.2 : 0;
-    back.rotation.y = -Math.atan2(dx, -dz);
-    back.position.x = (dx / n) * off;
-    back.position.z = (dz / n) * off;
+    const dx = -s * (ex - lx), dz = lz - ez, n = Math.hypot(dx, dz);
+    this.faceCrowd(dx / n, dz / n, game.id === 'badminton' ? 1.2 : 0);
     this.arena.depth(n + 2);
+    this.lens(o, area, 0.5);
+  }
+
+  /** 從自己的眼睛看出去:跟著走位移動,球高時抬頭。 */
+  eyeCamera(game, dt, time, area) {
+    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, L = this.look, me = Math.abs(game.players[this.slot].x), ball = this.ball.position;
+    const up = THREE.MathUtils.clamp((ball.y - 1.25) * 0.55, 0, 0.6), k = L.dist ? 1 - Math.exp(-9 * dt) : 1;
+    L.dist = 1;
+    L.x += (me - L.x) * k;
+    L.y += (up - L.y) * (L.y === 1 ? 1 : k * 0.7);
+    const amp = this.calm.matches ? 0 : this.shake * 0.012, jx = Math.sin(time * 97) * amp, jy = Math.cos(time * 83) * amp;
+    const [lx, ly, lz] = o.look;
+    c.position.set(s * (L.x + o.back), o.y + jy, o.z + jx);
+    c.lookAt(s * (L.x - 2 + lx), ly + L.y + jy, lz + jx);
+    this.faceCrowd(-s, 0, 0);
+    this.arena.depth(4.5);
+    this.lens(o, area, 0.06);
+  }
+
+  /** 觀眾席轉到鏡頭看過去的那一面。 */
+  faceCrowd(dx, dz, off) {
+    const { back } = this.arena;
+    back.rotation.y = -Math.atan2(dx, -dz);
+    back.position.x = dx * off;
+    back.position.z = dz * off;
+  }
+
+  lens(o, area, near) {
+    const c = this.camera, W = this.canvas.clientWidth, H = this.canvas.clientHeight;
+    c.near = near;
     const view = area.w / area.h, rad = THREE.MathUtils.degToRad, tan = Math.max(Math.tan(rad(o.v / 2)), Math.tan(rad(o.h / 2)) / view) * (H / area.h);
     c.fov = THREE.MathUtils.radToDeg(Math.atan(tan)) * 2;
     c.aspect = W / H;
@@ -369,7 +412,7 @@ export class Stage {
     }
     const last = this.trail.points.at(-1);
     if (last && Math.hypot(last.x - p.x, last.y - p.y) > 1.6) this.trail.clear();
-    this.trail.width = (this.heat ? 0.2 : 0.085) * (game.id === 'badminton' ? 1.5 : 1);
+    this.trail.width = (this.heat ? 0.2 : 0.085) * (game.id === 'badminton' ? 1.5 : this.trail.flat ? 0.55 : 1);
     this.trail.material.uniforms.color.value.set(this.heat ?? 0xffffff).multiplyScalar(this.heat ? 2.6 : 0.9);
     this.trail.push(game.state === 'rally' ? p : null);
     return p;
@@ -381,7 +424,9 @@ export class Stage {
     this.teams[game.id].forEach((a, slot) => {
       const vis = this.vis[slot], p = game.players[slot];
       // 揮擊殘影
-      const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : p.swing < 0.2;
+      const first = this.lite && slot === this.slot && Boolean(OWN[game.id].first);
+      a.firstPerson(first);
+      const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : !first && p.swing < 0.2;
       const arc = this.arcs[slot];
       arc.material.uniforms.color.value.setHex(TEAM[slot].main).multiplyScalar(1.7);
       arc.width = game.id === 'badminton' ? 0.3 : 0.2;
