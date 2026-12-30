@@ -9,7 +9,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { Athlete, TEAM } from './athlete.js';
 import { Arena, LOOK } from './arena.js';
 import { Fx, Ribbon } from './fx.js';
-import * as poses from './poses.js';
+import { Motion } from './motion.js';
 import { Lanes, SplitPass, laneX } from './lanes.js';
 import { BOARD } from '../games/darts.js';
 
@@ -35,31 +35,50 @@ const GAIN = {
     }`,
 };
 
+/** 手機的個人視角:站在自己選手的斜後方。x 以自己這側為正;h,v 為水平與垂直視角下限。 */
+const OWN = {
+  pingpong: { eye: [4.35, 2.1, 2.5], look: [0.12, 0.9, -0.2], h: 50, v: 36, follow: 0.6 },
+  badminton: { eye: [5.5, 2.9, 3.0], look: [0.2, 1.95, -0.3], h: 58, v: 46, follow: 0.8 },
+  boxing: { eye: [2.0, 1.72, 1.75], look: [-0.12, 1.08, 0], h: 50, v: 42, follow: 0 },
+};
+
 export class Stage {
-  constructor(canvas) {
+  /** lite: 手機用的輕量版(不做後製、少載貼圖);slot: 用哪位選手的視角。 */
+  constructor(canvas, { lite = false, slot = 0 } = {}) {
+    this.lite = lite;
+    this.slot = slot;
     this.canvas = canvas;
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: lite, powerPreference: 'high-performance' }));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 60);
-    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
-    this.split = new SplitPass(this.scene, this.camera);
-    this.composer.addPass(this.split);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.5, 0.6, 1.5);
-    this.gain = new ShaderPass(GAIN);
-    for (const p of [this.bloom, this.gain, new OutputPass(), new FXAAPass()]) this.composer.addPass(p);
-    this.quality = 1; // 跟不上 60fps 時自動降解析度
-    this.slow = 0;
+    this.quality = lite ? 0.8 : 1; // 跟不上 60fps 時自動降解析度
     this.size = '';
     this.look = { x: 0, y: 1, dist: 10, yaw: 0, zoom: 1 };
+    this.split = new SplitPass(this.scene, this.camera);
+    this.gain = new ShaderPass(GAIN);
+    if (lite) return;
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
+    this.composer.addPass(this.split);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.5, 0.6, 1.5);
+    for (const p of [this.bloom, this.gain, new OutputPass(), new FXAAPass()]) this.composer.addPass(p);
   }
 
   async load() {
     const tl = new THREE.TextureLoader(), dir = '/assets/textures/';
+    if (this.lite) {
+      const diff = await tl.loadAsync(`${dir}wood_diff.jpg`), { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+      diff.wrapS = diff.wrapT = THREE.RepeatWrapping; diff.repeat.set(14, 10); diff.colorSpace = THREE.SRGBColorSpace;
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.34;
+      pmrem.dispose();
+      return this.build({ diff, nor: null, rough: null });
+    }
     const [diff, nor, rough, hdr] = await Promise.all([
       ...['wood_diff.jpg', 'wood_nor.jpg', 'wood_rough.jpg'].map((f) => tl.loadAsync(dir + f)),
       new HDRLoader().loadAsync(`${dir}gym.hdr`),
@@ -71,8 +90,12 @@ export class Stage {
     this.scene.environmentIntensity = 0.42;
     hdr.dispose();
     pmrem.dispose();
+    this.build({ diff, nor, rough });
+  }
 
-    this.arena = new Arena(this.scene, { diff, nor, rough });
+  build(textures) {
+    this.arena = new Arena(this.scene, textures);
+    if (this.lite) this.arena.key.shadow.mapSize.set(1024, 1024);
     this.fx = new Fx(this.scene, this.camera);
     this.teams = {};
     for (const [id, s] of Object.entries(SHOTS)) {
@@ -130,6 +153,7 @@ export class Stage {
   moveCue(game) {
     const { cue } = this;
     cue.visible = false;
+    this.ready = null;
     if (game.state !== 'rally') return;
     const slot = 1 - (game.id === 'pingpong' ? game.path.shooter : game.last);
     let gap, now;
@@ -151,6 +175,7 @@ export class Stage {
       cue.scale.setScalar(0.2 + gap * 1.5);
     }
     cue.visible = true;
+    this.ready = now ? slot : null; // 手機按鈕亮起來用
     cue.material.color.set(now ? '#ffffff' : TEAM[slot].css);
     cue.material.opacity = now ? 1 : 0.85 * (1 - gap / 0.62);
   }
@@ -160,7 +185,8 @@ export class Stage {
     this.lanes?.reset();
     this.trail?.clear();
     this.arcs?.forEach((a) => a.clear());
-    this.vis = [0, 1].map(() => ({ hit: null, struck: 'head', cur: null, wasAir: false, step: 0 }));
+    (this.motion ??= new Motion()).reset();
+    this.vis = this.motion.vis;
     this.kick = 0; this.shake = 0; this.flash = 0; this.heat = null; this.party = null; this.close = 0;
   }
 
@@ -177,10 +203,7 @@ export class Stage {
     } else if (ev.text) fx.word(ev.text, x, y + (id === 'badminton' ? 0.75 : id === 'darts' && ev.z > BOARD.y + 0.2 ? -0.3 : id === 'darts' ? 0.3 : 0.42), team.css, id === 'badminton' ? 0.62 : id === 'boxing' ? 0.24 : id === 'darts' ? 0.22 : 0.3);
     const court = id !== 'boxing', big = id === 'badminton' ? 1.7 : 1;
     const ahead = ev.slot ? Math.PI : 0;
-    if (court && (ev.e === 'hit' || ev.e === 'smash')) {
-      const p = game.players[ev.slot];
-      this.vis[ev.slot].hit = { age: 0, x: (x - p.x) * (ev.slot ? -1 : 1), y: y - (p.y || 0) };
-    }
+    this.motion.event(ev, game);
     if (ev.e === 'hit') {
       this.heat = null;
       fx.flare(x, y, (ev.perfect ? 0.95 : 0.5) * big, { mode: 1, life: 0.2, color: ev.perfect ? 0xffe6a0 : 0xffffff, power: ev.perfect ? 1.8 : 1.1 });
@@ -226,8 +249,6 @@ export class Stage {
       this.arena.excite(1);
     } else if (ev.e === 'point') this.arena.excite(0.7);
     else if (ev.e === 'win') { this.party = ev.slot; fx.party(ev.slot); this.arena.excite(1.4); }
-    if (court && (ev.e === 'hit' || ev.e === 'smash')) this.vis[ev.slot].arc = 1;
-    if (!court && ['punch', 'smash', 'block'].includes(ev.e)) this.vis[1 - ev.slot].struck = y < 1.3 ? 'body' : 'head';
   }
 
   hitCamera(x, y, k) {
@@ -264,7 +285,8 @@ export class Stage {
     this.moveAthletes(game, sdt, time);
     this.arena.update(dt, time);
     this.fx.update(dt);
-    this.moveCamera(game, pos, dt, time, area);
+    if (this.lite) this.ownCamera(game, dt, time, area);
+    else this.moveCamera(game, pos, dt, time, area);
 
     const g = this.gain.uniforms;
     g.punch.value = calm ? 0 : this.kick;
@@ -272,12 +294,12 @@ export class Stage {
     g.flash.value.setScalar(calm ? 0 : this.flash);
     this.kick *= Math.exp(-7.5 * dt);
     this.shake *= Math.exp(-8 * dt);
-    this.composer.render(dt);
+    this.render(dt);
   }
 
   drawDarts(game, { dt, sdt, time, area, calm }) {
     this.cue.visible = this.ball.visible = this.shuttle.visible = this.marker.visible = false;
-    const flight = this.lanes.update(game, sdt, time, area, this.canvas.clientHeight, calm);
+    const flight = this.lanes.update(game, sdt, time, area, this.canvas.clientHeight, calm, this.lite ? (game.winner === null ? game.turn : this.slot) : null);
     this.split.views = this.lanes.views;
     this.trail.width = 0.035;
     this.trail.material.uniforms.color.value.setHex(TEAM[game.turn].main).multiplyScalar(2);
@@ -289,7 +311,37 @@ export class Stage {
     this.fx.update(dt);
     this.gain.uniforms.punch.value = 0; // 分割畫面不做全畫面模糊,才不會干擾另一邊
     this.gain.uniforms.flash.value.setScalar(0);
-    this.composer.render(dt);
+    this.render(dt, this.lanes.views[0].camera);
+  }
+
+  render(dt, camera = this.camera) {
+    if (this.lite) this.renderer.render(this.scene, camera);
+    else this.composer.render(dt);
+  }
+
+  ownCamera(game, dt, time, area) {
+    const o = OWN[game.id], s = this.slot ? 1 : -1, c = this.camera, W = this.canvas.clientWidth, H = this.canvas.clientHeight, L = this.look;
+    const me = game.id === 'boxing' ? 0 : (game.players[this.slot].x * s - (game.id === 'pingpong' ? 1.95 : 2.3)) * o.follow;
+    if (!L.dist) L.x = me;
+    L.dist = 1;
+    L.x += (me - L.x) * (1 - Math.exp(-5 * dt));
+    this.close *= Math.exp(-0.75 * dt);
+    const amp = this.calm.matches ? 0 : this.shake * 0.03, jx = Math.sin(time * 97) * amp, jy = Math.cos(time * 83) * amp, push = 1 - 0.05 * Math.min(1.4, this.kick);
+    const [ex, ey, ez] = o.eye, [lx, ly, lz] = o.look;
+    c.position.set(s * (lx + (ex - lx) * push + L.x) + jx, ly + (ey - ly) * push + jy, lz + (ez - lz) * push);
+    c.lookAt(s * (lx + L.x * 0.6) + jx * 0.5, ly + jy * 0.5, lz);
+    // 觀眾席轉到鏡頭正前方
+    const dx = -s * (ex - lx), dz = lz - ez, n = Math.hypot(dx, dz), back = this.arena.back, off = game.id === 'badminton' ? 1.2 : 0;
+    back.rotation.y = -Math.atan2(dx, -dz);
+    back.position.x = (dx / n) * off;
+    back.position.z = (dz / n) * off;
+    this.arena.depth(n + 2);
+    const view = area.w / area.h, rad = THREE.MathUtils.degToRad, tan = Math.max(Math.tan(rad(o.v / 2)), Math.tan(rad(o.h / 2)) / view) * (H / area.h);
+    c.fov = THREE.MathUtils.radToDeg(Math.atan(tan)) * 2;
+    c.aspect = W / H;
+    c.setViewOffset(W, H, W / 2 - (area.x + area.w / 2), H / 2 - (area.y + area.h / 2), W, H);
+    c.updateMatrixWorld();
+    this.cue.quaternion.copy(c.quaternion);
   }
 
   moveBall(game) {
@@ -325,18 +377,9 @@ export class Stage {
 
   moveAthletes(game, dt, time) {
     const tip = new THREE.Vector3();
+    this.motion.step(game, this.teams[game.id], dt, time, this.party);
     this.teams[game.id].forEach((a, slot) => {
       const vis = this.vis[slot], p = game.players[slot];
-      if (vis.hit && (vis.hit.age += dt) > 0.34) vis.hit = null;
-      const pose = poses[game.id](game, slot, vis, time);
-      if (this.party === slot) poses.cheer(pose, time);
-      if (!vis.cur) vis.cur = { ...pose };
-      const { cur } = vis;
-      const k = 1 - Math.exp(-(vis.hit || p.act || p.live ? 42 : p.recoil > 0.3 ? 30 : 15) * dt), snap = vis.hit && vis.hit.age < 0.05;
-      for (const key in pose) cur[key] += (pose[key] - cur[key]) * (snap && /^[ng]/.test(key) ? 1 : k);
-      if (game.id === 'pingpong' || game.id === 'badminton') { cur.x = pose.x; cur.y = pose.y; }
-      a.apply(cur);
-
       // 揮擊殘影
       const swinging = game.id === 'boxing' ? p.act && p.act.t < p.act.up + 0.06 && p.act.t > p.act.up * 0.45 : p.swing < 0.2;
       const arc = this.arcs[slot];
@@ -389,11 +432,12 @@ export class Stage {
 
   resize() {
     const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
-    const ratio = Math.min(1.25, devicePixelRatio || 1) * this.quality, key = `${W}x${H}@${ratio}`;
+    const ratio = Math.min(this.lite ? 2 : 1.25, devicePixelRatio || 1) * this.quality, key = `${W}x${H}@${ratio}`;
     if (key === this.size) return;
     this.size = key;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(W, H, false);
+    if (this.lite) return;
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(W, H);
     this.bloom.setSize((W * ratio) / 2, (H * ratio) / 2); // 光暈本來就糊,半解析度就夠

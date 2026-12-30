@@ -1,9 +1,10 @@
-// 羽球:自動跑位,滑一下就揮拍,起跳與殺球自動判斷。單位為公尺,側視圖 (x 左右, z 高度)。
+// 羽球:自動跑位,按一下就揮拍,起跳與殺球自動判斷。單位為公尺,側視圖 (x 左右, z 高度)。
 export const COURT = { half: 4.5, net: 1.55 };
 const TARGET = 7;
 const G = 9, VT = 6, DRAG = G / (VT * VT); // 羽球阻力大,終端速度低
 const RUN = 4.8, JUMP = 4.3, FALL = 11;
 const REACH = 1.05, SWING_ON = 0.22, SWING_CD = 0.36;
+const BEHIND = 0.3; // 球飛到身後超過這個距離就打不到
 const STEP = 1 / 120;
 
 function fly(b, dt) {
@@ -135,12 +136,12 @@ export class Badminton {
   /** 現在揮拍打不打得到(大螢幕提示用)。 */
   reachable(slot) {
     const p = this.players[slot], b = this.shuttle, s = this.side(slot);
-    return this.state === 'rally' && this.last !== slot && b.x * s > 0 && Math.hypot(b.x - (p.x - s * 0.3), b.z - (p.y + 1.5)) < REACH;
+    return this.state === 'rally' && this.last !== slot && b.x * s > 0 && (b.x - p.x) * s < BEHIND && Math.hypot(b.x - (p.x - s * 0.3), b.z - (p.y + 1.5)) < REACH;
   }
 
   tryHit(slot) {
     const p = this.players[slot], b = this.shuttle, s = this.side(slot);
-    if (this.last === slot || b.x * s < 0) return; // 不能連擊,也不能過網擊球
+    if (this.last === slot || b.x * s < 0 || (b.x - p.x) * s > BEHIND) return; // 不能連擊,也不能過網擊球
     const dist = Math.hypot(b.x - (p.x - s * 0.3), b.z - (p.y + 1.5));
     if (dist > REACH) return;
     p.live = false;
@@ -207,7 +208,7 @@ export class Badminton {
   }
 
   prompt(slot) {
-    if (this.state === 'serve') return slot === this.server ? '換你發球,滑一下' : '對手發球,準備';
-    return '球一靠近就滑';
+    if (this.state === 'serve') return slot === this.server ? '換你發球,按「揮拍」' : '對手發球,準備';
+    return '球一靠近就按';
   }
 }

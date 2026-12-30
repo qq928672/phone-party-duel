@@ -6,9 +6,9 @@ import { Darts } from './games/darts.js';
 import { Bot, LEVELS } from './games/bots.js';
 
 export const GAMES = {
-  pingpong: { name: '桌球', make: () => new PingPong(), rule: '先得 7 分', tip: '圈圈縮到球上時,在手機上滑一下' },
-  badminton: { name: '羽球', make: () => new Badminton(), rule: '先得 7 分', tip: '會自動跑位。球靠近、圈圈變白時滑一下' },
-  boxing: { name: '拳擊', make: () => new Boxing(), rule: '三回合兩勝', tip: '點一下出拳,按住防禦' },
+  pingpong: { name: '桌球', make: () => new PingPong(), rule: '先得 7 分', tip: '圈圈縮到球上時,在手機上按「揮拍」' },
+  badminton: { name: '羽球', make: () => new Badminton(), rule: '先得 7 分', tip: '會自動跑位。球靠近、圈圈變白時按「揮拍」' },
+  boxing: { name: '拳擊', make: () => new Boxing(), rule: '三回合兩勝', tip: '左拳、右拳連打,按住「防禦」擋下來' },
   darts: { name: '飛鏢', make: () => new Darts(), rule: '五輪比總分', tip: '按住瞄準,準心晃到目標上時放開' },
 };
 const GESTURES = new Set(['tap', 'up', 'down', 'left', 'right']);
@@ -146,4 +146,11 @@ export class Match {
       result: this.result && (this.result.winner === slot ? 'win' : 'lose'),
     };
   }
+}
+
+/** 給手機畫面用的比賽現況:純資料,數字留四位小數。 */
+export function snapshot(match, at, events = []) {
+  const { events: _, ...game } = match.game;
+  const run = match.phase === 'play' && !match.paused;
+  return JSON.parse(JSON.stringify({ at, run, id: match.game.id, game, events }, (k, v) => (typeof v !== 'number' ? v : Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : v > 0 ? 1e9 : -1e9)));
 }

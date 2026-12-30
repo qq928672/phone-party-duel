@@ -66,7 +66,7 @@ export class PingPong {
     if (path.shooter === slot) return;
     const diff = path.t - path.tc;
     const early = Math.min(OK, path.segs.at(-1).T - 0.02); // 球彈起來之後才打得到
-    if (diff < -early || diff > OK) {
+    if (diff < -early || diff > OK || this.passed(slot)) {
       this.events.push({ e: 'whiff', slot, x: p.x, z: 1.6, text: diff < 0 ? '太早' : '太晚' });
       return;
     }
@@ -81,6 +81,20 @@ export class PingPong {
     this.shoot(slot, ball, kind, perfect ? 1.12 : 1);
     const text = kind === 'smash' ? '殺球!' : perfect ? '完美' : kind === 'pop' ? (diff < 0 ? '早了點' : '晚了點') : '';
     this.events.push({ e: kind === 'smash' ? 'smash' : 'hit', slot, x: ball.x, z: ball.z, perfect, text });
+  }
+
+  /** 球已經飛過身體:再揮也打不到。 */
+  passed(slot) {
+    const s = this.side(slot);
+    return this.path.t > this.path.tc && this.ball().x * s > this.players[slot].x * s;
+  }
+
+  /** 站位:擊球點後方,球越快站越遠;不會貼進桌子裡。 */
+  stance(slot) {
+    const s = this.side(slot), incoming = this.path && this.path.shooter !== slot && this.state !== 'serve';
+    if (!incoming) return s * 1.95;
+    const gap = Math.max(0.42, Math.min(0.66, Math.abs(this.path.segs.at(-1).vx) * 0.12));
+    return s * Math.max(TABLE.half + 0.42, Math.abs(this.path.contact) + gap);
   }
 
   serve(slot, kind) {
@@ -122,10 +136,7 @@ export class PingPong {
     for (const [slot, p] of this.players.entries()) {
       p.cd -= dt;
       p.swing += dt;
-      const s = this.side(slot);
-      const incoming = this.path && this.path.shooter !== slot && this.state === 'rally';
-      const goal = incoming ? this.path.contact + s * 0.42 : s * 1.95;
-      p.x += (goal - p.x) * (1 - Math.exp(-9 * dt));
+      p.x += (this.stance(slot) - p.x) * (1 - Math.exp(-9 * dt));
     }
     this.timer -= dt;
     if (this.state === 'serve') {
@@ -163,7 +174,7 @@ export class PingPong {
   }
 
   prompt(slot) {
-    if (this.state === 'serve') return slot === this.server ? '換你發球,滑一下' : '對手發球,準備';
-    return '圈圈縮到球上就滑';
+    if (this.state === 'serve') return slot === this.server ? '換你發球,按「揮拍」' : '對手發球,準備';
+    return '圈圈縮到球上就按';
   }
 }

@@ -7,6 +7,7 @@
 <title>單挑場 控制器</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/controller.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 </head>
 <body>
 <form id="join">
@@ -43,9 +44,17 @@
     <p id="howto"><b></b><span></span></p>
     <button type="button" id="ready">準備</button>
   </section>
-  <section id="pads" hidden>
-    <div class="pad" data-pad="l"><b></b><span></span></div>
-    <div class="pad" data-pad="r"><b></b><span></span></div>
+  <section id="match" hidden>
+    <div id="screen">
+      <canvas id="view" aria-label="你的比賽畫面"></canvas>
+      <div id="vitals" hidden>
+        <div><span>你</span><i class="hp"><u></u></i><i class="st"><u></u></i></div>
+        <div><span>對手</span><i class="hp"><u></u></i></div>
+      </div>
+      <p id="wait"></p>
+      <div id="aim" hidden><span>按住瞄準,放開射出</span></div>
+    </div>
+    <div id="keys"></div>
   </section>
 </main>
 <script type="module" src="/controller.js"></script>

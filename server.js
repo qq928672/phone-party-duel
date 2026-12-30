@@ -189,10 +189,11 @@ export function createApp({
     if (!room) return;
     if (ws.role === 'player' && msg.t === 'input') {
       if (room.players[ws.slot]?.ws === ws) send(room.host, { t: 'input', slot: ws.slot, d: msg.d });
-    } else if (ws.role === 'host' && room.host === ws && (msg.t === 'state' || msg.t === 'fx')) {
+    } else if (ws.role === 'host' && room.host === ws && (msg.t === 'state' || msg.t === 'fx' || msg.t === 'view')) {
       room.players.forEach((p, slot) => {
         if (!p || (msg.to !== 'all' && msg.to !== slot)) return;
         if (msg.t === 'state') p.lastState = msg.d; // 留底,重連時補送
+        if (msg.t === 'view' && p.ws?.bufferedAmount > 48 * 1024) return; // 網路塞住就丟掉舊畫面,不要越積越慢
         send(p.ws, { t: msg.t, d: msg.d });
       });
     }

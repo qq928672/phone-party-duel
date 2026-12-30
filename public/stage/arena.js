@@ -292,6 +292,7 @@ export class Arena {
     key.shadow.normalBias = 0.02;
     key.shadow.radius = 5;
     scene.add(key);
+    this.key = key;
     // 兩側補上隊伍顏色的輪廓光
     const red = new THREE.DirectionalLight(0xff5a3c, 2.4), blue = new THREE.DirectionalLight(0x4d7dff, 3);
     red.position.set(-7, 3.5, -4.5);

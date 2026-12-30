@@ -1,8 +1,9 @@
 import { connect } from './net.js';
-import { Match, GAMES } from './match.js';
+import { Match, GAMES, snapshot } from './match.js';
 import { Bot } from './games/bots.js';
 import { Stage, LOOK } from './stage/stage.js';
 import * as audio from './audio.js';
+import { Feel } from './feel.js';
 
 const $ = (s) => document.querySelector(s);
 const STEP = 1 / 120;
@@ -63,6 +64,16 @@ function pushFx(ev) {
   if (ev.e === 'stick') buzz(ev.slot, ev.kind === 'big' ? [60, 40, 110] : 25);
   if (ev.e === 'block') buzz(1 - ev.slot, 15);
   if (ev.e === 'win') buzz(ev.slot, [60, 60, 60, 60, 160]);
+}
+
+/** 手機上的個人畫面:每秒 20 次把比賽現況送過去,有事件就馬上送。手機自己補中間的畫格。 */
+const view = { at: 0, sent: 0, events: [] };
+function pushView(now) {
+  const events = view.events.splice(0);
+  if (!match.game || !match.players.some((p) => p?.connected && !p.cpu)) return;
+  if (!events.length && now - view.sent < 48) return;
+  view.sent = now;
+  net.send({ t: 'view', to: 'all', d: snapshot(match, view.at, events) });
 }
 
 // ---- 介面 ----
@@ -194,33 +205,28 @@ function makeDemo() {
   const game = GAMES[match.gameId].make();
   return { id: match.gameId, game, bots: [new Bot(0), new Bot(1)] };
 }
-// 命中停格(秒):越重停越久,力道感主要來自這裡
-const FREEZE = { hit: 0.018, smash: 0.085, punch: 0.045, block: 0.025, ko: 0.24, stick: 0.02 };
-let last = performance.now(), acc = 0, freeze = 0, slowmo = 0;
+const feel = new Feel();
+let last = performance.now(), acc = 0;
 
 function handle(ev, game, live) {
   stage.event(ev, game);
-  if (ev.e === 'hit' && ev.perfect) freeze = Math.max(freeze, 0.045);
-  else if (ev.e === 'stick' && ev.kind === 'big') freeze = 0.1;
-  else if (FREEZE[ev.e]) freeze = Math.max(freeze, FREEZE[ev.e]);
+  feel.event(ev, game, live);
   if (!live) return;
   audio.play(ev, game.id);
   pushFx(ev);
-  if (ev.e === 'ko') slowmo = 1.1; // 決定性的一擊放慢看
-  if (ev.e === 'point' && ['pingpong', 'badminton'].includes(game.id) && Math.max(...game.score) >= 7) slowmo = 0.9;
+  view.events.push(ev);
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  freeze -= dt;
-  slowmo -= dt;
-  const sdt = freeze > 0 ? 0 : dt * (slowmo > 0 ? 0.3 : 1);
+  const sdt = feel.step(dt);
   acc += sdt;
   const before = match.game;
   while (acc >= STEP) {
     acc -= STEP;
+    view.at += STEP;
     match.step(STEP);
     if (!match.game) {
       if (demo?.id !== match.gameId || demo.game.winner !== null) { demo = makeDemo(); stage.reset(); }
@@ -231,6 +237,7 @@ function frame(now) {
     for (const ev of match.events.splice(0)) handle(ev, match.game ?? demo.game, true);
   }
   if (match.game !== before) stage.reset();
+  pushView(now);
   audio.music(match.game?.id ?? 'lobby');
 
   pushState();

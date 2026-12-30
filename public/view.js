@@ -1,0 +1,54 @@
+// 手機上的個人比賽畫面:收大螢幕送來的現況,用同一套遊戲規則補出中間的畫格。
+import { GAMES } from './match.js';
+import { Stage } from './stage/stage.js';
+import { Feel } from './feel.js';
+
+const STEP = 1 / 120;
+
+export class View {
+  constructor(canvas, slot) {
+    this.canvas = canvas;
+    this.stage = new Stage(canvas, { lite: true, slot });
+    this.feel = new Feel();
+    this.game = null;
+    this.at = 0;
+    this.acc = 0;
+    this.last = 0;
+    this.heard = 0; // 上次收到現況的時間
+  }
+
+  async load() { await this.stage.load(); this.ready = true; }
+
+  /** 收到現況:以大螢幕為準,再往前補到手機目前的時間點,網路忽快忽慢時才不會抖。 */
+  push(d) {
+    if (!Object.hasOwn(GAMES, d?.id)) return;
+    if (this.game?.id !== d.id || this.at - d.at > 1.5) { this.game = GAMES[d.id].make(); this.stage.reset?.(); this.at = d.at; }
+    Object.assign(this.game, d.game);
+    this.run = d.run;
+    this.heard = performance.now();
+    const ahead = this.at - d.at;
+    if (d.run && ahead > 0 && ahead < 0.12) for (let i = Math.floor(ahead / STEP); i > 0; i--) this.game.step(STEP);
+    else this.at = d.at;
+    for (const ev of d.events) {
+      if (ev.e === 'tick' || ev.e === 'go') continue;
+      this.feel.event(ev, this.game);
+      this.stage.event(ev, this.game);
+    }
+    this.game.events.length = 0; // 事件只聽大螢幕的
+  }
+
+  clear() { if (this.game) { this.game = null; this.stage.reset(); } }
+
+  draw(now, area) {
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    if (!this.game) return;
+    const sdt = this.feel.step(dt);
+    if (this.run && now - this.heard < 400) { // 太久沒消息就停住等
+      this.acc += sdt;
+      while (this.acc >= STEP) { this.acc -= STEP; this.at += STEP; if (this.game.winner === null) this.game.step(STEP); }
+      this.game.events.length = 0;
+    }
+    this.stage.draw(this.game, { dt, sdt, time: now / 1000, area });
+  }
+}

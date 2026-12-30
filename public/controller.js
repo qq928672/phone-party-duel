@@ -3,8 +3,6 @@ import { connect } from './net.js';
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const KEY = 'duel-seat'; // sessionStorage:重新整理或鎖屏後能拿回原本的位子
-const SWIPE = 34; // 滑動多少像素算揮拍
-const HOLD = 170; // 按多久算舉手防禦(毫秒)
 
 let net = null, state = null, slot = 0, online = false, hostOn = true;
 
@@ -41,8 +39,10 @@ function join(seat) {
         $('#join').hidden = true;
         $('#play').hidden = false;
         render();
+        openView();
       } else if (msg.t === 'state') { state = msg.d; render(); }
       else if (msg.t === 'fx') buzz(msg.d?.buzz);
+      else if (msg.t === 'view') view?.ready && view.push(msg.d);
       else if (msg.t === 'host') { hostOn = msg.connected; render(); }
       else if (msg.t === 'error') leave(ERRORS[msg.reason] || '無法入場,請再試一次。');
     },
@@ -81,15 +81,16 @@ const buzz = (ms) => { if (ms) navigator.vibrate?.(ms); };
 
 // ---- 畫面 ----
 const HOWTO = {
-  pingpong: ['滑一下就揮拍', '走位自動,抓準時機就好。\n想變化:往上滑是高球,往下滑是短球'],
-  badminton: ['滑一下就揮拍', '跑位和起跳都自動。\n想變化:往上滑是高遠球,往下滑是小球'],
-  boxing: ['點 = 出拳,按住 = 防禦', '左邊左拳,右邊右拳。\n想變化:上滑是重拳,下滑打肚子,往後滑是閃躲'],
-  darts: ['按住瞄準,放開射出', '拖曳移動準心,準心晃到目標上的瞬間放開。\n圈圈變白時最穩,撐太久會抖'],
+  pingpong: ['圈圈縮到球上,按「揮拍」', '走位自動,抓準時機就好。\n想變化再用「高球」和「短球」'],
+  badminton: ['球靠近時,按「揮拍」', '跑位和起跳都自動。\n想變化再用「高遠球」和「小球」'],
+  boxing: ['左拳、右拳連打', '按住「防禦」擋下來。\n「重拳」最痛但慢,「打肚子」破防禦,「閃躲」後立刻反擊'],
+  darts: ['按住畫面瞄準,放開射出', '拖曳移動準心,準心晃到目標上的瞬間放開。\n圈圈變白時最穩,撐太久會抖'],
 };
-const PADS = {
-  swing: { r: ['滑一下', '揮拍'] },
-  aim: { r: ['按住瞄準', '放開射出'] },
-  fists: { l: ['左拳', '點:出拳\n按住:防禦'], r: ['右拳', '點:重一點\n按住:防禦'] },
+// [代號, 字, 哪隻手, 動作, 大按鈕];動作 hold = 按住才有效,back = 往後閃
+const KEYS = {
+  pingpong: [['high', '高球', 'r', 'up'], ['short', '短球', 'r', 'down'], ['swing', '揮拍', 'r', 'tap', true]],
+  badminton: [['high', '高遠球', 'r', 'up'], ['short', '小球', 'r', 'down'], ['swing', '揮拍', 'r', 'tap', true]],
+  boxing: [['guard', '防禦', 'l', 'hold'], ['dodge', '閃躲', 'r', 'back'], ['belly', '打肚子', 'r', 'down'], ['heavy', '重拳', 'r', 'up'], ['left', '左拳', 'l', 'tap', true], ['right', '右拳', 'r', 'tap', true]],
 };
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
@@ -112,8 +113,9 @@ function render() {
   setText($('#score'), state?.score ? state.score.join(' : ') : '');
   const layout = state?.layout ?? 'lobby', inLobby = layout === 'lobby';
   $('#lobby').hidden = !inLobby;
-  if ($('#pads').hidden !== inLobby || $('#pads').dataset.layout !== layout) release();
-  $('#pads').hidden = inLobby;
+  if ($('#match').hidden !== inLobby) release();
+  $('#match').hidden = inLobby;
+  if (inLobby && view?.ready) view.clear();
   $('#motion').hidden = !(canMotion && !motionOn && state && ['pingpong', 'badminton'].includes(state.game));
   if (inLobby && state) {
     for (const b of document.querySelectorAll('#games button')) b.setAttribute('aria-pressed', b.dataset.game === state.game);
@@ -124,101 +126,150 @@ function render() {
     setText($('#howto span'), more);
     $('#ready').setAttribute('aria-pressed', state.ready);
     setText($('#ready'), state.ready ? '準備好了,等對手(點一下取消)' : '準備');
-  } else if (PADS[layout]) {
-    $('#pads').dataset.layout = layout;
-    $('#pads').classList.toggle('idle', state.turn === false);
+  } else if (state) {
+    buildKeys(state.game);
+    $('#aim').hidden = layout !== 'aim';
+    $('#aim').classList.toggle('idle', !state.turn);
+    $('#vitals').hidden = state.game !== 'boxing';
     if (state.turn && !myTurn && state.phase === 'play') { aim = { x: 0, y: 0 }; buzz(80); } // 輪到自己,震一下提醒
     myTurn = Boolean(state.turn);
-    for (const pad of document.querySelectorAll('.pad')) {
-      const text = PADS[layout][pad.dataset.pad];
-      if (text) { setText(pad.children[0], text[0]); setText(pad.children[1], text[1]); }
-    }
   }
 }
 for (const b of document.querySelectorAll('#games button')) b.onclick = () => input({ k: 'pick', game: b.dataset.game });
 for (const b of document.querySelectorAll('#cpu button')) b.onclick = () => input({ k: 'cpu', level: b.dataset.level });
 $('#ready').onclick = () => { buzz(20); input({ k: 'ready', on: !state?.ready }); };
 
-// ---- 觸控:一塊板子同時只認一根手指 ----
-const touches = { l: null, r: null };
-const padEl = { l: $('.pad[data-pad="l"]'), r: $('.pad[data-pad="r"]') };
+// ---- 實體按鈕:手指碰到就觸發,不等放開;可以同時按好幾顆 ----
+const pressed = new Map(); // pointerId → 按鈕
+let built = '';
 
+function buildKeys(game) {
+  if (built === game) return;
+  release();
+  built = game;
+  const box = $('#keys');
+  box.dataset.game = game;
+  box.hidden = !KEYS[game];
+  box.replaceChildren(...(KEYS[game] ?? []).map(([id, label, pad, g, big]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.key = id;
+    b.className = big ? 'key big' : 'key';
+    b.textContent = label;
+    b.style.gridArea = id;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pressed.has(e.pointerId)) return;
+      try { b.setPointerCapture(e.pointerId); } catch {}
+      pressed.set(e.pointerId, b);
+      b.classList.add('on');
+      buzz(12);
+      if (g === 'hold') input({ k: 'hold', pad, on: true });
+      else input({ k: 'gesture', pad, g: g === 'back' ? (slot ? 'right' : 'left') : g });
+    });
+    const up = (e) => {
+      if (pressed.get(e.pointerId) !== b) return;
+      pressed.delete(e.pointerId);
+      if ([...pressed.values()].includes(b)) return;
+      b.classList.remove('on');
+      if (g === 'hold') input({ k: 'hold', pad, on: false });
+    };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(type, up);
+    return b;
+  }));
+}
+
+/** 體感和鍵盤用:送出動作,並讓對應的按鈕也按下去一下。 */
 function gesture(pad, g) {
   input({ k: 'gesture', pad, g });
   buzz(10);
-  const el = padEl[pad];
-  el.classList.add('hit');
-  setTimeout(() => el.classList.remove('hit'), 90);
-}
-
-// 飛鏢準心:-1..1,拖曳是相對移動,手指不必按在特定位置
-let aim = { x: 0, y: 0 }, myTurn = false, aimSent = 0;
-function down(e) {
-  const pad = e.currentTarget.dataset.pad, el = padEl[pad];
-  e.preventDefault();
-  if (touches[pad]) return;
-  try { el.setPointerCapture(e.pointerId); } catch {}
-  const t = { id: e.pointerId, x: e.clientX, y: e.clientY, done: false, held: false, timer: 0 };
-  touches[pad] = t;
+  const key = KEYS[state?.game]?.find((k) => k[2] === pad && k[3] === g)?.[0], el = key && $(`[data-key="${key}"]`);
+  if (!el) return;
   el.classList.add('on');
-  if (state?.layout === 'aim') {
-    t.aim = state.turn && state.phase === 'play';
-    t.from = { ...aim };
-    t.trail = [];
-    if (t.aim) input({ k: 'aim', ...aim });
-    else t.done = true;
-  } else if (state?.layout === 'fists') {
-    t.timer = setTimeout(() => { t.held = true; input({ k: 'hold', pad, on: true }); }, HOLD);
-  }
+  setTimeout(() => el.classList.remove('on'), 90);
 }
 
-function move(e) {
-  const pad = e.currentTarget.dataset.pad, t = touches[pad];
+// ---- 飛鏢:在畫面上按住拖曳。準心 -1..1,是相對移動,手指不必按在特定位置 ----
+let aim = { x: 0, y: 0 }, myTurn = false, aimSent = 0, touch = null;
+const aimEl = $('#aim');
+aimEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (touch || !state?.turn || state.phase !== 'play') return;
+  try { aimEl.setPointerCapture(e.pointerId); } catch {}
+  touch = { id: e.pointerId, x: e.clientX, y: e.clientY, from: { ...aim }, trail: [] };
+  aimEl.classList.add('on');
+  input({ k: 'aim', ...aim });
+});
+aimEl.addEventListener('pointermove', (e) => {
+  const t = touch;
   if (!t || t.id !== e.pointerId) return;
-  const dx = e.clientX - t.x, dy = e.clientY - t.y, len = Math.hypot(dx, dy);
-  if (t.aim) {
-    const box = padEl[pad].getBoundingClientRect(), k = Math.min(box.width, box.height) * 0.64, lim = (n) => Math.round(Math.max(-1, Math.min(1, n)) * 1000) / 1000;
-    aim = { x: lim(t.from.x + dx / k), y: lim(t.from.y - dy / k) };
-    const now = performance.now();
-    t.trail.push({ now, py: e.clientY, ...aim });
-    if (t.trail.length > 30) t.trail.shift();
-    if (now - aimSent > 25) { aimSent = now; input({ k: 'aim', ...aim }); }
-  } else if (!t.done && len > SWIPE) {
-    t.done = true;
-    clearTimeout(t.timer);
-    if (t.held) { t.held = false; input({ k: 'hold', pad, on: false }); }
-    gesture(pad, Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up');
-  }
-}
-
-function end(pad, cancelled) {
-  const t = touches[pad];
+  const box = aimEl.getBoundingClientRect(), k = Math.min(box.width, box.height) * 0.5, lim = (n) => Math.round(Math.max(-1, Math.min(1, n)) * 1000) / 1000;
+  aim = { x: lim(t.from.x + (e.clientX - t.x) / k), y: lim(t.from.y - (e.clientY - t.y) / k) };
+  const now = performance.now();
+  t.trail.push({ now, py: e.clientY, ...aim });
+  if (t.trail.length > 30) t.trail.shift();
+  if (now - aimSent > 25) { aimSent = now; input({ k: 'aim', ...aim }); }
+});
+function endAim(cancelled) {
+  const t = touch;
   if (!t) return;
-  touches[pad] = null;
-  clearTimeout(t.timer);
-  padEl[pad].classList.remove('on');
-  if (t.aim) {
-    if (cancelled) return input({ k: 'hold', pad, on: false });
-    // 往上甩著放開也可以:取甩動之前的準心,才不會射偏
-    const now = performance.now(), before = t.trail.findLast((p) => now - p.now > 120), last = t.trail.at(-1);
-    if (before && last && before.py - last.py > 60) aim = { x: before.x, y: before.y };
-    input({ k: 'aim', ...aim });
-    input({ k: 'throw' });
-    buzz(25);
-  } else if (t.held) input({ k: 'hold', pad, on: false });
-  else if (!t.done && !cancelled) gesture(pad, 'tap');
+  touch = null;
+  aimEl.classList.remove('on');
+  if (cancelled) return input({ k: 'hold', pad: 'r', on: false });
+  // 往上甩著放開也可以:取甩動之前的準心,才不會射偏
+  const now = performance.now(), before = t.trail.findLast((p) => now - p.now > 120), last = t.trail.at(-1);
+  if (before && last && before.py - last.py > 60) aim = { x: before.x, y: before.y };
+  input({ k: 'aim', ...aim });
+  input({ k: 'throw' });
+  buzz(25);
 }
-function release() { end('l', true); end('r', true); }
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  aimEl.addEventListener(type, (e) => { if (touch?.id === e.pointerId) endAim(type !== 'pointerup'); });
+}
 
-for (const el of Object.values(padEl)) {
-  el.addEventListener('pointerdown', down);
-  el.addEventListener('pointermove', move);
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    el.addEventListener(type, (e) => { if (touches[el.dataset.pad]?.id === e.pointerId) end(el.dataset.pad, type !== 'pointerup'); });
-  }
+function release() {
+  endAim(true);
+  if ([...pressed.values()].some((b) => b.dataset.key === 'guard')) input({ k: 'hold', pad: 'l', on: false });
+  for (const b of pressed.values()) b.classList.remove('on');
+  pressed.clear();
 }
 addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+
+// ---- 個人比賽畫面:3D 載不起來也能玩,看大螢幕就好 ----
+let view = null;
+async function openView() {
+  if (view) return;
+  view = {};
+  setText($('#wait'), '畫面載入中…');
+  try {
+    const { View } = await import('./view.js');
+    const v = new View($('#view'), slot);
+    await v.load();
+    view = v;
+    window.__view = v; // 除錯用
+    setText($('#wait'), '');
+    requestAnimationFrame(paint);
+  } catch (err) {
+    console.error(err);
+    setText($('#wait'), '這支手機無法顯示比賽畫面。看大螢幕,按鈕照常使用');
+  }
+}
+
+const bars = [...document.querySelectorAll('#vitals u')];
+function paint(now) {
+  requestAnimationFrame(paint);
+  if ($('#match').hidden) return;
+  view.stage.slot = slot;
+  const { clientWidth: w, clientHeight: h } = $('#view');
+  if (w && h) view.draw(now, { x: 0, y: 0, w, h });
+  const g = view.game;
+  $('[data-key="swing"]')?.classList.toggle('now', view.stage.ready === slot && state?.phase === 'play');
+  if (g?.id === 'boxing') {
+    const me = g.players[slot], foe = g.players[1 - slot];
+    [me.hp, me.st, foe.hp].forEach((n, i) => { bars[i].style.transform = `scaleX(${Math.max(0, n) / 100})`; });
+  }
+}
 
 // ---- 體感揮拍:瀏覽器只在 HTTPS 下開放動作感測器 ----
 const canMotion = isSecureContext && 'DeviceMotionEvent' in window && navigator.maxTouchPoints > 0;

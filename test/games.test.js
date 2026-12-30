@@ -284,3 +284,24 @@ test('飛鏢:準心不會一開始就在紅心上,亂按亂放很難中', () => 
   }
   assert.ok(bull < 30, `中了 ${bull} 次`);
 });
+
+test('手機畫面:現況是純資料、夠小,手機補算後和大螢幕一致', async () => {
+  const { snapshot, GAMES: all } = await import('../public/match.js');
+  for (const id of Object.keys(all)) {
+    const host = all[id].make(), phone = all[id].make(), bots = [new Bot(0), new Bot(1)];
+    let biggest = 0;
+    for (let i = 0; i < 120 * 40 && host.winner === null; i++) {
+      bots.forEach((b) => b.step(host, 1 / 120));
+      host.step(1 / 120);
+      const events = host.events.splice(0);
+      if (i % 6 === 0) {
+        const text = JSON.stringify(snapshot({ game: host, phase: 'play', paused: false }, i / 120, events));
+        biggest = Math.max(biggest, text.length);
+        Object.assign(phone, JSON.parse(text).game);
+      } else phone.step(1 / 120);
+      phone.events.length = 0;
+      if (id === 'pingpong' && i % 6 === 5 && host.path && phone.path && host.path.shooter === phone.path.shooter) assert.ok(Math.abs(host.ball().x - phone.ball().x) < 0.6);
+    }
+    assert.ok(biggest < 8000, `${id} 一筆 ${biggest} bytes`);
+  }
+});

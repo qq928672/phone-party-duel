@@ -101,8 +101,8 @@ export class Lanes {
   hit(slot, power) { this.lanes[slot].kick = power; this.lanes[slot].shake = power * 0.8; }
 
   /** 回傳飛行中的鏢的位置(畫軌跡用),沒有就是 null。 */
-  update(game, dt, time, area, H, calm) {
-    const { turn, state } = game, half = area.w / 2, views = [];
+  update(game, dt, time, area, H, calm, solo = null) { // solo: 手機只看一邊
+    const { turn, state } = game, half = solo === null ? area.w / 2 : area.w, views = [];
     let flight = null;
     this.sight.visible = state === 'aim';
     this.lanes.forEach((l, slot) => {
@@ -143,7 +143,7 @@ export class Lanes {
       c.aspect = half / H;
       c.setViewOffset(half, H, 0, H / 2 - (area.y + area.h / 2), half, H);
       c.updateMatrixWorld(true);
-      views.push({ camera: c, x: area.x + half * slot + (slot ? 2 : 0), w: half - 2 });
+      if (solo === null || solo === slot) views.push({ camera: c, x: area.x + half * slot + (slot ? 2 : 0), w: half - 2 });
 
       if (aiming) {
         this.sight.position.set(X + at.x * K, BOARD.y + at.y * K, 0.08);

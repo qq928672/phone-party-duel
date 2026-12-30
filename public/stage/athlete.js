@@ -1,6 +1,7 @@
 // 選手模型:全部用程式組出來,關節用 IK 計算,所以球拍和拳頭能準確對到擊球點。
 // 座標以「面對的方向」為 +x、向上為 +y、靠近鏡頭為 +z;左右選手用鏡射處理。
 import * as THREE from 'three';
+import { pushOut, depth } from './solid.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const UPPER = 0.31, FORE = 0.3, THIGH = 0.43, SHIN = 0.42;
@@ -163,8 +164,8 @@ export class Athlete {
     return out.copy(a).addScaledVector(d, k).addScaledVector(n, h);
   }
 
-  /** p 的欄位見 poses.js */
-  apply(p) {
+  /** p 的欄位見 poses.js;env: { foe 對手, yields 要讓開的東西, table, net }。 */
+  apply(p, env = {}) {
     this.root.position.set(p.x, p.y, p.z);
     this.root.rotation.y = this.slot ? -p.yaw : p.yaw;
     this.body.rotation.z = p.fall * 1.45;
@@ -172,45 +173,158 @@ export class Athlete {
 
     // 腳跨太開時自動降低重心,腳底才不會離地
     let hipY = 0.9 - 0.26 * p.crouch;
-    for (const [x, y] of [[p.ax, p.ay], [p.bx, p.by]]) hipY = Math.min(hipY, 0.135 + y + Math.sqrt(Math.max(0.05, 0.7 - (x - p.hipX) ** 2)));
+    for (const [x, y, z] of [[p.ax, p.ay, p.az - 0.095], [p.bx, p.by, p.bz + 0.095]]) hipY = Math.min(hipY, 0.135 + y + Math.sqrt(Math.max(0.05, 0.7 - (x - p.hipX) ** 2 - z * z)));
     this.torso.position.set(p.hipX, hipY, 0);
     this.torso.rotation.set(0, p.twist, -p.lean, 'ZYX');
     this.torso.updateMatrix();
-    const center = v[0].set(0, 0.46, 0).applyMatrix4(this.torso.matrix);
-    const neck = v[1].set(0, 0.56, 0).applyMatrix4(this.torso.matrix);
+    const at = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(this.torso.matrix);
+    const center = at(0, 0.46, 0), neck = at(0, 0.56, 0);
     this.head.position.set(neck.x + 0.03 + Math.sin(p.lean) * 0.08, neck.y + 0.17, neck.z);
-    this.head.rotation.z = -p.lean * 0.35 + p.nod;
+    this.head.rotation.set(0, p.look, -p.lean * 0.35 + p.nod, 'ZYX');
 
-    const [near, far] = this.arms;
-    for (const arm of [near, far]) {
-      const [hx, hy, hz] = arm === near ? [p.nx, p.ny, p.nz] : [p.fx, p.fy, p.fz];
-      const shoulder = v[2].set(0, 0.43, arm.side * 0.19).applyMatrix4(this.torso.matrix);
-      const hand = v[3].set(center.x + hx, center.y + hy, hz);
-      const elbow = this.bend(shoulder, hand, UPPER, FORE, arm === near ? v[4].set(p.ex, p.ey, 0.45) : v[4].set(-0.12, -1, -0.4), new THREE.Vector3());
-      this.span(arm.upper, shoulder, elbow);
-      this.span(arm.fore, elbow, hand);
-      arm.hand.position.copy(hand);
-      if (this.gear === 'glove') arm.hand.rotation.z = Math.atan2(hand.y - elbow.y, hand.x - elbow.x);
-    }
-    if (this.tipLength) {
-      const y = v[4].set(p.gx, p.gy, p.gz).normalize();
-      const x = v[5].crossVectors(y, v[6].set(0, 0, 1)).normalize();
-      const z = new THREE.Vector3().crossVectors(x, y);
-      this.tool.position.copy(near.hand.position);
-      this.tool.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-    }
-
+    const own = [
+      { a: at(0, 0.02, 0.06), b: at(0, 0.38, 0.06), r: 0.135 }, { a: at(0, 0.02, -0.06), b: at(0, 0.38, -0.06), r: 0.135 },
+      { a: this.head.position.clone(), b: this.head.position.clone(), r: 0.155 },
+    ];
+    const legs = [];
     for (const leg of this.legs) {
       const n = leg.side > 0;
       const turn = p.twist * 0.5, hip = v[2].set(p.hipX + Math.sin(turn) * leg.side * 0.095, hipY - 0.05, Math.cos(turn) * leg.side * 0.095); // 骨盆跟著轉
-      const ankle = v[3].set(n ? p.ax : p.bx, 0.085 + (n ? p.ay : p.by), leg.side * 0.13);
+      const ankle = v[3].set(n ? p.ax : p.bx, 0.085 + (n ? p.ay : p.by), n ? p.az : p.bz);
       const knee = this.bend(hip, ankle, THIGH, SHIN, v[4].set(1, 0.1, leg.side * 0.25), new THREE.Vector3());
       this.span(leg.thigh, hip, knee);
       this.span(leg.shin, knee, ankle);
       leg.foot.position.copy(ankle);
       leg.foot.rotation.z = -Math.min(0.9, (n ? p.ay : p.by) * 4.5); // 腳跟離地,腳尖還踩著
+      legs.push({ a: hip.clone(), b: knee, r: 0.095 }, { a: knee, b: ankle.clone(), r: 0.058 });
     }
+
+    const [near, far] = this.arms, glove = this.gear === 'glove', palm = glove ? 0.112 : 0.052;
+    const foe = env.foe ? this.fromFoe(p, env.foe) : [], soft = env.yields ? this.fromFoe(p, env.yields) : [];
+    const g = v[4].set(p.gx, p.gy, p.gz).normalize().clone();
+    const held = [];
+    for (const arm of [near, far]) {
+      const isNear = arm === near, side = arm.side;
+      const [hx, hy, hz] = isNear ? [p.nx, p.ny, p.nz] : [p.fx, p.fy, p.fz];
+      const shoulder = at(isNear ? p.sn * 0.5 : p.sf * 0.5, 0.43 + (isNear ? p.sn : p.sf), side * 0.19);
+      const hand = new THREE.Vector3(center.x + hx, center.y + hy, hz);
+      if (isNear && p.touch > 0.001 && env.ball) { // 觸球:拍面中心對準球
+        const dir = this.slot ? -1 : 1;
+        hand.lerp(v[6].set((env.ball.x - p.x) * dir, env.ball.y - p.y, -p.z).addScaledVector(g, -this.tipLength), p.touch);
+      }
+      const reach = () => { const d = v[5].subVectors(hand, shoulder); if (d.length() > UPPER + FORE - 0.006) hand.copy(shoulder).addScaledVector(d.normalize(), UPPER + FORE - 0.006); };
+      const walls = [...own, ...(glove ? [] : legs), ...held, ...soft];
+      for (let i = 0; i < 3; i++) {
+        reach();
+        pushOut(hand, palm, walls, side, glove ? 0.012 : 0);
+        if (isNear && this.tipLength) this.guide(hand, g, [...own, ...legs], p, env);
+        this.retreat(hand, palm, foe);
+      }
+      arm.shoulder = shoulder;
+      const pole = isNear ? new THREE.Vector3(p.ex, p.ey, 0.45) : new THREE.Vector3(-0.12, -1, -0.4);
+      const elbow = this.fold(arm, shoulder, hand, pole, own);
+      this.span(arm.upper, shoulder, elbow);
+      this.span(arm.fore, elbow, hand);
+      arm.hand.position.copy(hand);
+      arm.elbow = elbow;
+      if (glove) arm.hand.rotation.z = Math.atan2(hand.y - elbow.y, hand.x - elbow.x);
+      held.push({ a: elbow, b: hand.clone(), r: 0.045 }, { a: hand.clone(), b: hand.clone(), r: palm });
+      if (isNear && this.tipLength) held.push({ a: hand.clone(), b: hand.clone().addScaledVector(g, this.tipLength), r: this.gear === 'paddle' ? 0.075 : 0.03 });
+    }
+    if (this.tipLength) {
+      const y = g, x = v[5];
+      if (this.gear === 'paddle') x.set(p.px, p.py, p.pz).addScaledVector(y, -v[6].set(p.px, p.py, p.pz).dot(y));
+      else x.crossVectors(y, v[6].set(0, 0, 1));
+      if (x.lengthSq() < 1e-4) x.set(y.y, -y.x, 0.01);
+      x.normalize();
+      const z = new THREE.Vector3().crossVectors(x, y);
+      this.tool.position.copy(near.hand.position);
+      this.tool.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    }
+    this.grip = g;
+    this.own = own;
+    this.legSolids = legs;
+    this.armSolids = held;
     this.root.updateMatrixWorld(true);
+  }
+
+  /** 對手的身體,換算成自己的座標(兩人面對面,x 相反)。 */
+  fromFoe(p, solids) {
+    const dir = this.slot ? -1 : 1;
+    const map = ({ x, y, z }) => new THREE.Vector3((x - p.x) * dir, y - p.y, z - p.z);
+    return solids.map((c) => ({ a: map(c.a), b: map(c.b), r: c.r }));
+  }
+
+  /** 給對手用:body 身體、fists 手套與前臂,世界座標。 */
+  solids(kind) {
+    const dir = this.slot ? -1 : 1, o = this.root.position;
+    const map = ({ x, y, z }) => new THREE.Vector3(x * dir + o.x, y + o.y, z + o.z);
+    return (kind === 'fists' ? this.armSolids ?? [] : this.own ?? []).map((c) => ({ a: map(c.a), b: map(c.b), r: c.r }));
+  }
+
+  /** 拳頭碰到對手就停在表面:沿出拳方向退回來。 */
+  retreat(hand, r, foe) {
+    for (let i = 0; i < 50 && foe.some((c) => depth(hand, r, c) > 0.012); i++) hand.x -= 0.012;
+  }
+
+  /** 球拍:避開自己的頭、身體和腿,不切進球桌、球網、地板。 */
+  guide(hand, g, solids, p, env) {
+    const L = this.tipLength, paddle = this.gear === 'paddle', r = paddle ? 0.088 : 0.1, tip = v[7], was = new THREE.Vector3();
+    tip.copy(hand).addScaledVector(g, L);
+    pushOut(tip, r, solids, 1);
+    g.subVectors(tip, hand).normalize();
+    tip.copy(hand).addScaledVector(g, L); was.copy(tip);
+    pushOut(tip, r, solids, 1);
+    hand.add(tip.sub(was));
+    if (!paddle) { // 拍桿中段也不能穿過身體
+      tip.copy(hand).addScaledVector(g, L * 0.55); was.copy(tip);
+      pushOut(tip, 0.02, solids, 1);
+      hand.add(tip.sub(was));
+    }
+    const dir = this.slot ? -1 : 1, out = this.slot ? 1 : -1;
+    const clear = (y, half, reachX) => { // 進到桌面範圍:抬高或退後,選移動少的
+      const inside = half - (p.x + dir * reachX) * out;
+      if (inside <= 0 || y <= 0) return;
+      if (inside < y) hand.x -= inside; else hand.y += y;
+    };
+    if (env.table) {
+      const { half, h } = env.table;
+      clear(h + 0.06 - hand.y, half + 0.06, hand.x);
+      clear(h + 0.105 - (hand.y + g.y * L), half + 0.1, hand.x + g.x * L);
+    }
+    if (env.net) {
+      const tx = hand.x + g.x * L, over = 0.09 - (p.x + dir * tx) * out; // 球拍不過網
+      if (over > 0 && p.y + hand.y + g.y * L - r < env.net + 0.05) {
+        g.x = Math.max(-0.95, g.x - over / L);
+        g.y = Math.sign(g.y || 1) * Math.sqrt(Math.max(0, 1 - Math.min(1, g.x * g.x + g.z * g.z)));
+        g.normalize();
+        const left = 0.09 - (p.x + dir * (hand.x + g.x * L)) * out;
+        if (left > 0) hand.x -= left;
+      }
+      const low = 0.14 - (p.y + hand.y + g.y * L);
+      if (low > 0) { g.y = Math.min(1, g.y + low / L); g.normalize(); if (0.14 > p.y + hand.y + g.y * L) hand.y = 0.14 - p.y - g.y * L; }
+    }
+  }
+
+  /** 手肘彎向哪邊:繞著肩與手的連線找一個不會插進身體的角度。 */
+  fold(arm, shoulder, hand, pole, own) {
+    const axis = new THREE.Vector3().subVectors(hand, shoulder).normalize(), mid = v[7], pick = new THREE.Vector3(), elbow = new THREE.Vector3();
+    const cost = (roll) => {
+      this.bend(shoulder, hand, UPPER, FORE, pick.copy(pole).applyAxisAngle(axis, roll), elbow);
+      let deep = 0;
+      for (const c of own) {
+        deep = Math.max(deep, depth(elbow, 0.045, c), depth(mid.copy(elbow).lerp(hand, 0.5), 0.04, c), depth(mid.copy(elbow).lerp(shoulder, 0.35), 0.045, c));
+      }
+      return deep;
+    };
+    let best = 0, low = Infinity;
+    for (let i = 0; i <= 16; i++) {
+      const roll = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.24, c = cost(roll) * 60 + Math.abs(roll) * 0.4 + Math.abs(roll - (arm.roll ?? 0)) * 0.15;
+      if (c < low) { low = c; best = roll; }
+    }
+    arm.roll = (arm.roll ?? 0) + (best - (arm.roll ?? 0)) * 0.6; // 慢慢轉過去才不會抖
+    cost(arm.roll);
+    return elbow.clone();
   }
 
   /** 球拍頭或拳頭在世界座標的位置,揮擊殘影用。 */
