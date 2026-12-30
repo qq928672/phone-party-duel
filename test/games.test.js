@@ -306,7 +306,7 @@ test('羽球:只會「看到球靠近就點一下」的新手,也能跟簡單電
 });
 
 test('飛鏢:計分螢幕的逐輪紀錄加起來等於總分,獎項判斷正確', () => {
-  const g = GAMES.darts.make(), bots = [new Bot(0, rng(5)), new Bot(1, rng(6))];
+  const g = new Darts(), bots = [new Bot(0, rng(5)), new Bot(1, rng(6))];
   while (g.winner === null) { bots.forEach((b) => b.step(g, DT)); g.step(DT); }
   for (const s of [0, 1]) {
     assert.ok(g.log[s].length >= 5 && g.log[s].every((r) => r.length === 3));

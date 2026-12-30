@@ -33,7 +33,7 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .seat b { display: block; font-size: 1.75em; font-weight: 900; color: var(--team); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat.empty b { color: #fff; opacity: .6; }
 
-.sports { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 14px 14px; }
+.sports { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 0 14px 14px; }
 .sports button { padding: calc(var(--u) * 1.9) 1.3vw; text-align: left; background: rgba(10,11,16,.84); font-size: clamp(13px, calc(var(--u) * 1.9), 18px); border-radius: 10px; color: #C6C9D4; }
 .sports button b { display: block; font-size: clamp(20px, calc(var(--u) * 4.8), 46px); font-weight: 900; line-height: 1.2; color: #fff; white-space: nowrap; }
 .sports button[aria-pressed="true"] { background: var(--accent); color: var(--ink); }

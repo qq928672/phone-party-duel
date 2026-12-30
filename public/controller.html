@@ -27,13 +27,13 @@
     <span id="score"></span>
     <strong id="prompt" role="status"></strong>
     <button type="button" id="motion" hidden>開啟體感</button>
+    <button type="button" id="skip" hidden>跳過練習</button>
   </header>
   <section id="lobby">
     <div id="games" role="group" aria-label="選擇項目">
       <button type="button" data-game="pingpong">桌球</button>
       <button type="button" data-game="badminton">羽球</button>
       <button type="button" data-game="boxing">拳擊</button>
-      <button type="button" data-game="darts">飛鏢</button>
     </div>
     <div id="cpu" role="group" aria-label="跟電腦打">
       <span>單人玩:</span>
@@ -42,7 +42,7 @@
       <button type="button" data-level="hard">困難</button>
     </div>
     <p id="howto"><b></b><span></span></p>
-    <button type="button" id="ready">準備</button>
+    <div id="go"><button type="button" id="ready">準備</button><button type="button" id="drill" hidden>再練一次</button></div>
   </section>
   <section id="match" hidden>
     <div id="screen">
@@ -52,9 +52,10 @@
         <div><span>對手</span><i class="hp"><u></u></i></div>
       </div>
       <p id="wait"></p>
+      <div id="coach" hidden><b role="status"></b><ol></ol></div>
+      <i id="hint" hidden></i>
       <div id="aim" hidden><span></span></div>
     </div>
-    <div id="keys"></div>
   </section>
 </main>
 <script type="module" src="/controller.js"></script>

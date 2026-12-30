@@ -162,6 +162,6 @@ export class Boxing {
 
   prompt() {
     if (this.state === 'intro') return `第 ${this.round} 回合`;
-    return this.overtime ? '平手!下一拳定勝負' : '左右拳連打,按住防禦';
+    return this.overtime ? '平手!下一拳定勝負' : '往上滑出拳,按住防禦';
   }
 }

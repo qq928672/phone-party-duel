@@ -3,12 +3,32 @@ import * as poses from './poses.js';
 import { TABLE } from '../games/pingpong.js';
 import { COURT } from '../games/badminton.js';
 
+// 身體各部位跟上目標姿勢的方式:[頻率, 阻尼]。軀幹先動、手臂後到、空著的手最鬆,停下來時會多晃一點點才收住
+const LOOSE = { legs: [17, 0.95], torso: [14, 0.78], arm: [15, 0.74], off: [10.5, 0.6], head: [12, 0.65], rest: [18, 1] };
+const PART = {};
+for (const [part, list] of Object.entries({
+  legs: 'ax ay az bx by bz', torso: 'hipX crouch lean twist sn sf', arm: 'nx ny nz gx gy gz px py pz ex ey', off: 'fx fy fz', head: 'nod look',
+})) for (const key of list.split(' ')) PART[key] = part;
+
+/** 彈簧跟隨:有速度、有慣性,動作才有起步、甩過頭和收回,不會像機器一樣直接停住。 */
+function spring(cur, vel, key, goal, [freq, damp], boost, dt) {
+  const w = freq * boost;
+  let v = vel[key] ?? 0, x = cur[key];
+  for (let left = dt; left > 1e-6; left -= 1 / 120) {
+    const h = Math.min(left, 1 / 120);
+    v = (v + w * w * (goal - x) * h) / (1 + 2 * damp * w * h + w * w * h * h);
+    x += v * h;
+  }
+  vel[key] = v;
+  cur[key] = x;
+}
+
 const ENV = { pingpong: { table: TABLE }, badminton: { net: COURT.net }, boxing: {} };
 
 export class Motion {
   constructor() { this.reset(); }
 
-  reset() { this.vis = [0, 1].map(() => ({ hit: null, struck: 'head', side: 1, cur: null, wasAir: false, step: 0, walk: 0, v: 0 })); }
+  reset() { this.vis = [0, 1].map(() => ({ hit: null, struck: 'head', side: 1, cur: null, vel: {}, slide: 0, wasAir: false, step: 0, walk: 0, v: 0 })); }
 
   /** 記下擊球點與挨打的部位。 */
   event(ev, game) {
@@ -32,15 +52,23 @@ export class Motion {
       if (dt > 0 && !boxing) {
         const v = vis.px === undefined ? 0 : (p.x - vis.px) / dt;
         vis.v += (v - vis.v) * Math.min(1, dt * 20);
-        vis.walk += Math.abs(p.x - (vis.px ?? p.x));
+        const dw = (p.w ?? 0) - (vis.pw ?? p.w ?? 0); // 桌球左右移動也要踏步,不能滑過去
+        vis.walk += Math.hypot(p.x - (vis.px ?? p.x), dw);
+        vis.slide += ((dw / dt || 0) - vis.slide) * Math.min(1, dt * 12);
         vis.px = p.x;
+        vis.pw = p.w;
       }
       const pose = poses[game.id](game, slot, vis, time);
       if (party === slot) poses.cheer(pose, time);
       vis.cur ??= { ...pose };
       const { cur } = vis;
-      const k = 1 - Math.exp(-(vis.hit || p.act || p.live ? 42 : p.recoil > 0.3 ? 34 : 16) * dt), snap = vis.hit && vis.hit.age < 0.03;
-      for (const key in pose) cur[key] += (pose[key] - cur[key]) * (snap && /^[ngp]|touch|lean|crouch|twist|hipX/.test(key) ? 1 : k);
+      const busy = vis.hit || p.act || p.live || p.recoil > 0.3, snap = vis.hit && vis.hit.age < 0.03;
+      for (const key in pose) {
+        const part = PART[key] ?? 'rest';
+        if (snap && /^[ngp]|touch|lean|crouch|twist|hipX/.test(key)) { vis.vel[key] = 0; cur[key] = pose[key]; } // 擊球那一格要準
+        else if (part === 'rest') cur[key] += (pose[key] - cur[key]) * (1 - Math.exp(-(busy ? 42 : 16) * dt));
+        else spring(cur, vis.vel, key, pose[key], LOOSE[part], busy ? (part === 'off' || part === 'head' ? 1.9 : 2.9) : 1, dt);
+      }
       if (!boxing) { cur.x = pose.x; cur.y = pose.y; }
     });
     if (!boxing) return athletes.forEach((a, slot) => a.apply(this.vis[slot].cur, { ...ENV[game.id], ball: this.vis[slot].hit?.ball }));

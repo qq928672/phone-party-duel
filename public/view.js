@@ -44,11 +44,24 @@ export class View {
     if (mine && this.game.id === 'pingpong') this.game.players[slot].tw = mine.w;
   }
 
+  /** 基礎練習:比賽由手機自己跑,不靠大螢幕。 */
+  drill(dt, now, area) {
+    const { practice } = this;
+    if (this.game !== practice.game) { this.game = practice.game; this.stage.reset(); this.acc = 0; }
+    const sdt = this.feel.step(dt);
+    this.keepHand();
+    for (this.acc += sdt; this.acc >= STEP; this.acc -= STEP) {
+      for (const ev of practice.tick(STEP)) { this.feel.event(ev, this.game, false); this.stage.event(ev, this.game); }
+    }
+    this.stage.draw(this.game, { dt, sdt, time: now / 1000, area });
+  }
+
   clear() { if (this.game) { this.game = null; this.stage.reset(); } }
 
   draw(now, area) {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    if (this.practice) return this.drill(dt, now, area);
     if (!this.game) return;
     const sdt = this.feel.step(dt);
     this.keepHand();

@@ -39,7 +39,7 @@ export class PingPong {
     this.score = [0, 0];
     this.winner = null;
     this.events = [];
-    this.players = [0, 1].map((s) => ({ x: s ? 1.95 : -1.95, w: 0, tw: 0, f: 0, tf: 0, hot: 0, swing: 9, kind: 'drive', next: null }));
+    this.players = [0, 1].map((s) => ({ x: s ? 1.95 : -1.95, w: 0, tw: 0, f: 0, tf: 0, hot: 0, soft: 0, swing: 9, kind: 'drive', next: null }));
     this.startServe(0);
   }
 
@@ -70,6 +70,9 @@ export class PingPong {
   /** 剛剛有往前快滑:碰到球前一小段時間內都算,不必剛好同時。 */
   flick(p) { return p.hot > 0; }
 
+  /** 剛剛有往後拉:輕輕放短球。 */
+  pull(p) { return p.soft > 0 && p.hot <= 0; }
+
   /** 球到了:拍子在那裡就打回去。 */
   meet(slot) {
     const p = this.players[slot], { path } = this, ball = this.ball(), off = ball.w - p.tw, d = Math.abs(off);
@@ -80,16 +83,16 @@ export class PingPong {
       return;
     }
     if (d > REACH) return;
-    const perfect = d <= PERFECT, hard = this.flick(p);
-    let kind = p.next ?? 'drive';
-    if (!p.next && ball.z > 1.2) kind = 'smash'; // 球高就自動殺
+    const perfect = d <= PERFECT, hard = this.flick(p), want = p.next ?? (this.pull(p) ? 'drop' : null);
+    let kind = want ?? 'drive';
+    if (!want && ball.z > 1.2) kind = 'smash'; // 球高就自動殺
     if (d > GOOD) kind = 'pop';
     p.kind = kind;
     p.next = null;
     p.swing = 0;
     this.rally++;
-    this.shoot(slot, ball, kind, (perfect ? 1.08 : 1) * (hard ? 1.15 : 1), [], this.place(p, off));
-    const text = kind === 'smash' ? '殺球!' : kind === 'pop' ? '擦到邊' : hard ? '強力!' : perfect ? '完美' : '';
+    this.shoot(slot, ball, kind, (perfect ? 1.08 : 1) * (hard ? 1.15 : 1), [], kind === 'drop' ? clamp(this.place(p, off) * 1.4, WIDE * 1.25) : this.place(p, off)); // 短球角度開,逼對手跑
+    const text = kind === 'smash' ? '殺球!' : kind === 'pop' ? '擦到邊' : hard ? '強力!' : kind === 'drop' ? '短球' : perfect ? '完美' : '';
     this.events.push({ e: kind === 'smash' ? 'smash' : 'hit', slot, x: ball.x, z: ball.z, w: ball.w, perfect: perfect || hard, text });
   }
 
@@ -157,7 +160,9 @@ export class PingPong {
       p.swing += dt;
       const k = 1 - Math.exp(-FOLLOW * dt);
       p.w += (p.tw - p.w) * k;
-      p.hot = (p.tf - p.f) * FOLLOW > FLICK ? 0.2 : p.hot - dt;
+      const push = (p.tf - p.f) * FOLLOW;
+      p.hot = push > FLICK ? 0.2 : p.hot - dt;
+      p.soft = push < -FLICK ? 0.2 : p.soft - dt;
       p.f += (p.tf - p.f) * k;
       p.x += (this.stance(slot) - p.x) * (1 - Math.exp(-9 * dt));
     }

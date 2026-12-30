@@ -122,7 +122,7 @@ function updateUi() {
       el.classList.toggle('empty', !p?.connected);
       setText(el.children[0], p?.connected ? p.name : '等人入場');
       const won = match.result?.winner === slot ? '上一場獲勝。' : '';
-      setText(el.children[1], !p?.connected ? match.players[1 - slot]?.connected ? '雙人:朋友掃碼入場。單人:在手機上選電腦' : '掃描 QR Code 入場' : won + (p.cpu ? '朋友掃碼就能接手' : p.ready ? '準備好了' : '在手機上按「準備」'));
+      setText(el.children[1], !p?.connected ? match.players[1 - slot]?.connected ? '雙人:朋友掃碼入場。單人:在手機上選電腦' : '掃描 QR Code 入場' : won + (p.cpu ? '朋友掃碼就能接手' : p.practice ? '練習中' : p.ready ? '準備好了' : '在手機上按「準備」'));
     }
     for (const b of document.querySelectorAll('.sports button')) b.setAttribute('aria-pressed', b.dataset.game === match.gameId);
   }

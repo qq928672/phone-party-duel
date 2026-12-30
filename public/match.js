@@ -2,14 +2,13 @@
 import { PingPong } from './games/pingpong.js';
 import { Badminton } from './games/badminton.js';
 import { Boxing } from './games/boxing.js';
-import { Darts } from './games/darts.js';
 import { Bot, LEVELS } from './games/bots.js';
 
+// 飛鏢暫時不開放:規則 (games/darts.js) 和畫面都還在,加回這張表和手機選單就能玩
 export const GAMES = {
   pingpong: { name: '桌球', make: () => new PingPong(), rule: '先得 7 分', tip: '手指在手機上滑,把球拍移到圈圈上,碰到球就打回去' },
-  badminton: { name: '羽球', make: () => new Badminton(), rule: '先得 7 分', tip: '會自動跑位。球靠近、圈圈變白時按「揮拍」' },
-  boxing: { name: '拳擊', make: () => new Boxing(), rule: '三回合兩勝', tip: '左拳、右拳連打,按住「防禦」擋下來' },
-  darts: { name: '飛鏢', make: () => new Darts(), rule: '五輪比總分', tip: '按住瞄準,準心晃到目標上時放開' },
+  badminton: { name: '羽球', make: () => new Badminton(), rule: '先得 7 分', tip: '會自動跑位。球靠近時在手機上滑一下:往上打高遠,往下殺球' },
+  boxing: { name: '拳擊', make: () => new Boxing(), rule: '三回合兩勝', tip: '在手機左右半邊往上滑出拳,按住不動是防禦' },
 };
 const GESTURES = new Set(['tap', 'up', 'down', 'left', 'right']);
 const unit = (n) => (Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0);
@@ -66,6 +65,7 @@ export class Match {
       if (d.k === 'pick') this.pick(d.game);
       if (d.k === 'cpu') this.setCpu(1 - slot, d.level);
       if (d.k === 'ready') this.players[slot].ready = Boolean(d.on);
+      if (d.k === 'practice') Object.assign(this.players[slot], { practice: Boolean(d.on), ready: false }); // 練習在手機上自己跑,這裡只記狀態
       return;
     }
     if (!this.game || this.paused) return;
@@ -138,7 +138,7 @@ export class Match {
       game: this.gameId,
       layout: this.phase === 'lobby' ? 'lobby' : this.game.layout,
       ready: Boolean(me?.ready),
-      opp: opp && { name: opp.name, connected: opp.connected, ready: opp.ready, cpu: opp.cpu ?? null },
+      opp: opp && { name: opp.name, connected: opp.connected, ready: opp.ready, practice: Boolean(opp.practice), cpu: opp.cpu ?? null },
       score: this.game ? [this.game.score[slot], this.game.score[1 - slot]] : null,
       count: this.phase === 'countdown' ? Math.max(1, Math.ceil(this.timer)) : 0,
       prompt: this.phase === 'play' ? this.game.prompt(slot) : '',

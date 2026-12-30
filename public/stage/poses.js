@@ -72,11 +72,13 @@ export function pingpong(g, slot, vis, time) {
     ...BASE, x: p.x, z: p.w - 0.4, crouch: 0.72 + b * 0.035, lean: 0.52, hipX: -0.05, twist: -0.12, nx: 0.36, ny: -0.24, nz: 0.13, gx: 0.8, gy: 0.5, gz: -0.05, px: 0.2, py: 0, pz: 1,
     fx: 0.3, fy: -0.25, fz: -0.15, ax: -0.3, az: 0.22, bx: 0.28, bz: -0.2, ay: Math.max(0, b) * 0.015, by: Math.max(0, -b) * 0.015,
   };
-  const sp = clamp(Math.abs(vis.v ?? 0) / 1.6 - 0.12), step = Math.sin((vis.walk ?? 0) * 7); // 小碎步
+  const sp = clamp(Math.max(Math.abs(vis.v ?? 0), Math.abs(vis.slide ?? 0)) / 1.2 - 0.1), step = Math.sin((vis.walk ?? 0) * 9); // 小碎步
   pose.ay += Math.max(0, step) * 0.08 * sp;
   pose.by += Math.max(0, -step) * 0.08 * sp;
-  pose.ax += step * 0.06 * sp;
-  pose.bx -= step * 0.06 * sp;
+  pose.ax += step * 0.05 * sp;
+  pose.bx -= step * 0.05 * sp;
+  pose.az += Math.cos((vis.walk ?? 0) * 9) * 0.07 * sp;
+  pose.bz += Math.cos((vis.walk ?? 0) * 9) * 0.07 * sp;
   if (g.path && g.state === 'rally' && g.path.shooter !== slot) { // 球過來就自動引拍,快到時開始往前揮,玩家看得出何時該揮
     const left = g.path.tc - g.path.t, last = g.path.segs.at(-1);
     const peak = last.z0 + (last.vz * last.vz) / (2 * last.g), high = peak > 1.3, short = Math.abs(g.path.contact) < 1.3;

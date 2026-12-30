@@ -1,5 +1,6 @@
 import { connect } from './net.js';
 import { RANGE } from './games/pingpong.js';
+import { Practice } from './practice.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -41,7 +42,7 @@ function join(seat) {
         $('#play').hidden = false;
         render();
         openView();
-      } else if (msg.t === 'state') { state = msg.d; render(); }
+      } else if (msg.t === 'state') { state = msg.d; if (practice && (state.phase !== 'lobby' || state.game !== practice.id)) stopPractice(); render(); }
       else if (msg.t === 'fx') buzz(msg.d?.buzz);
       else if (msg.t === 'view') view?.ready && view.push(msg.d);
       else if (msg.t === 'host') { hostOn = msg.connected; render(); }
@@ -51,6 +52,7 @@ function join(seat) {
 }
 
 function leave(message) {
+  if (practice) stopPractice();
   net?.close();
   net = null;
   state = null;
@@ -77,21 +79,17 @@ try {
 } catch {}
 
 // ---- 送出 ----
-const input = (d) => net?.send({ t: 'input', d });
+const send = (d) => net?.send({ t: 'input', d });
+const input = (d) => (practice ? practice.input(d) : send(d)); // 練習時動作留在手機上
+const cur = () => practice?.phone ?? state;
 const buzz = (ms) => { if (ms) navigator.vibrate?.(ms); };
 
 // ---- 畫面 ----
 const HOWTO = {
-  pingpong: ['手指滑動,球拍跟著走', '把球拍移到圈圈上,碰到球就會打回去。\n圈圈合上時往前快滑更大力;\n「高球」「短球」先按好,下一拍就會用'],
-  badminton: ['球靠近時,按「揮拍」', '跑位和起跳都自動。\n想變化再用「高遠球」和「小球」'],
-  boxing: ['左拳、右拳連打', '按住「防禦」擋下來。\n「重拳」最痛但慢,「打肚子」破防禦,「閃躲」後立刻反擊'],
+  pingpong: ['手指滑動,球拍跟著走', '把球拍移到圈圈上,碰到球就會打回去。\n往旁邊滑控制方向;\n圈圈合上時往前快滑更大力,往後拉是短球'],
+  badminton: ['球飛過來時,滑一下', '跑位和起跳都自動,早一點滑也行。\n往上滑打高遠,往下滑殺球,往旁邊滑打平快'],
+  boxing: ['左右半邊往上滑,出左右拳', '按住不動是防禦。\n往下滑打肚子,往旁邊滑閃躲,\n按住再往上滑是重拳'],
   darts: ['按住畫面瞄準,放開射出', '拖曳移動準心,準心晃到目標上的瞬間放開。\n圈圈變白時最穩,撐太久會抖'],
-};
-// [代號, 字, 哪隻手, 動作, 大按鈕];動作 hold = 按住才有效,back = 往後閃
-const KEYS = {
-  pingpong: [['high', '高球', 'r', 'up'], ['short', '短球', 'r', 'down']],
-  badminton: [['high', '高遠球', 'r', 'up'], ['short', '小球', 'r', 'down'], ['swing', '揮拍', 'r', 'tap', true]],
-  boxing: [['guard', '防禦', 'l', 'hold'], ['dodge', '閃躲', 'r', 'back'], ['belly', '打肚子', 'r', 'down'], ['heavy', '重拳', 'r', 'up'], ['left', '左拳', 'l', 'tap', true], ['right', '右拳', 'r', 'tap', true]],
 };
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
@@ -99,25 +97,29 @@ function prompt() {
   if (!online) return '斷線了,重新連線中…';
   if (!hostOn) return '大螢幕斷線了,等它回來';
   if (!state) return '入場中…';
+  if (practice) return practice.phone.prompt;
   if (state.paused) return '暫停:等對手回來';
   if (state.phase === 'countdown') return `準備 ${state.count}`;
   if (state.phase === 'over') return state.result === 'win' ? '你贏了!' : '這場輸了';
   if (state.phase === 'play') return state.prompt;
   if (!state.opp?.connected) return '雙人:等朋友掃碼。單人:選電腦';
   if (state.opp.cpu) return `對手:${state.opp.name}`;
+  if (state.opp.practice) return `${state.opp.name} 練習中`;
   return state.opp.ready ? `${state.opp.name} 準備好了` : `對手:${state.opp.name}`;
 }
 
 function render() {
   if ($('#play').hidden) return;
   setText($('#prompt'), prompt());
-  setText($('#score'), state?.score ? state.score.join(' : ') : '');
-  const layout = state?.layout ?? 'lobby', inLobby = layout === 'lobby';
+  const now = cur();
+  setText($('#score'), now?.score ? now.score.join(' : ') : '');
+  const layout = now?.layout ?? 'lobby', inLobby = layout === 'lobby';
   $('#lobby').hidden = !inLobby;
   if ($('#match').hidden !== inLobby) release();
   $('#match').hidden = inLobby;
   if (inLobby && view?.ready) view.clear();
-  $('#motion').hidden = !(canMotion && !motionOn && state && state.game === 'badminton');
+  $('#motion').hidden = !(canMotion && !motionOn && !practice && state && state.game === 'badminton');
+  $('#skip').hidden = $('#coach').hidden = !practice;
   if (inLobby && state) {
     for (const b of document.querySelectorAll('#games button')) b.setAttribute('aria-pressed', b.dataset.game === state.game);
     $('#cpu').hidden = Boolean(state.opp?.connected && !state.opp.cpu);
@@ -126,69 +128,130 @@ function render() {
     setText($('#howto b'), main);
     setText($('#howto span'), more);
     $('#ready').setAttribute('aria-pressed', state.ready);
-    setText($('#ready'), state.ready ? '準備好了,等對手(點一下取消)' : '準備');
+    const known = learned.has(state.game);
+    setText($('#ready'), state.ready ? '準備好了,等對手(點一下取消)' : wantPractice ? '畫面載入中…' : known ? '準備' : '準備(先練習)');
+    $('#drill').hidden = !known || state.ready;
   } else if (state) {
-    buildKeys(state.game);
-    $('#aim').hidden = !['aim', 'paddle'].includes(layout);
-    $('#aim').classList.toggle('idle', layout === 'aim' ? !state.turn : used);
+    $('#aim').hidden = false;
+    $('#aim').dataset.layout = layout;
+    $('#aim').classList.toggle('idle', layout === 'aim' ? !state.turn : used || Boolean(practice));
     setText($('#aim span'), layout === 'aim' ? '按住瞄準,放開射出' : '手指在這裡滑動');
-    $('#vitals').hidden = state.game !== 'boxing';
+    $('#vitals').hidden = layout !== 'fists' || Boolean(practice);
     if (state.turn && !myTurn && state.phase === 'play') { aim = { x: 0, y: 0 }; buzz(80); } // 輪到自己,震一下提醒
     myTurn = Boolean(state.turn);
   }
 }
-for (const b of document.querySelectorAll('#games button')) b.onclick = () => input({ k: 'pick', game: b.dataset.game });
-for (const b of document.querySelectorAll('#cpu button')) b.onclick = () => input({ k: 'cpu', level: b.dataset.level });
-$('#ready').onclick = () => { buzz(20); input({ k: 'ready', on: !state?.ready }); };
+for (const b of document.querySelectorAll('#games button')) b.onclick = () => send({ k: 'pick', game: b.dataset.game });
+for (const b of document.querySelectorAll('#cpu button')) b.onclick = () => send({ k: 'cpu', level: b.dataset.level });
+$('#ready').onclick = () => {
+  buzz(20);
+  if (state && !state.ready && !learned.has(state.game)) startPractice(true);
+  else send({ k: 'ready', on: !state?.ready });
+};
 
-// ---- 實體按鈕:手指碰到就觸發,不等放開;可以同時按好幾顆 ----
-const pressed = new Map(); // pointerId → 按鈕
-let built = '';
+// ---- 基礎練習:每個項目第一次玩之前先練,練過就記在這支手機 ----
+const learned = new Set();
+try { for (const id of JSON.parse(localStorage.getItem('duel-learned') || '[]')) learned.add(id); } catch {}
+let practice = null, thenReady = false, wantPractice = false, shownStep = '';
 
-function buildKeys(game) {
-  if (built === game) return;
+function startPractice(ready) {
+  thenReady = ready;
+  if (!view?.ready) { // 畫面還在載入就等它;這支手機畫不出來就直接上場
+    if (view?.failed) return finishPractice();
+    wantPractice = true;
+    return render();
+  }
+  wantPractice = false;
+  practice = new Practice(state.game, slot);
+  view.practice = practice;
+  shownStep = '';
+  send({ k: 'practice', on: true });
+  render();
+}
+function stopPractice() {
   release();
-  built = game;
-  const box = $('#keys');
-  box.dataset.game = game;
-  box.hidden = !KEYS[game];
-  box.replaceChildren(...(KEYS[game] ?? []).map(([id, label, pad, g, big]) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.key = id;
-    b.className = big ? 'key big' : 'key';
-    b.textContent = label;
-    b.style.gridArea = id;
-    b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      if (pressed.has(e.pointerId)) return;
-      try { b.setPointerCapture(e.pointerId); } catch {}
-      pressed.set(e.pointerId, b);
-      b.classList.add('on');
-      buzz(12);
-      if (g === 'hold') input({ k: 'hold', pad, on: true });
-      else input({ k: 'gesture', pad, g: g === 'back' ? (slot ? 'right' : 'left') : g });
-    });
-    const up = (e) => {
-      if (pressed.get(e.pointerId) !== b) return;
-      pressed.delete(e.pointerId);
-      if ([...pressed.values()].includes(b)) return;
-      b.classList.remove('on');
-      if (g === 'hold') input({ k: 'hold', pad, on: false });
-    };
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(type, up);
-    return b;
-  }));
+  practice = null;
+  if (view) view.practice = null;
+  view?.clear?.();
+  send({ k: 'practice', on: false });
+}
+/** 練完或跳過:記下來,原本按的是「準備」就直接準備好。 */
+function finishPractice() {
+  const id = practice?.id ?? state?.game;
+  if (practice) stopPractice();
+  wantPractice = false;
+  learned.add(id);
+  try { localStorage.setItem('duel-learned', JSON.stringify([...learned])); } catch {}
+  if (thenReady) send({ k: 'ready', on: true });
+  render();
+}
+$('#drill').onclick = () => { buzz(20); startPractice(false); };
+$('#skip').onclick = finishPractice;
+
+/** 教學卡:文字、進度點、手指示範。 */
+function showStep() {
+  const { step, count, at, rest, finished } = practice, key = [at, count, rest > 0].join();
+  if (finished) return finishPractice();
+  if (key === shownStep) return;
+  if (rest > 0) buzz([30, 40, 30]);
+  shownStep = key;
+  const good = rest > 0, last = at === practice.steps.length - 1;
+  setText($('#coach b'), good ? (last ? '練習完成!' : '做得好!') : step.text);
+  $('#coach').classList.toggle('good', good);
+  $('#coach ol').replaceChildren(...Array.from({ length: step.goal }, (_, i) => Object.assign(document.createElement('li'), { className: i < count ? 'done' : '' })));
+  setText($('#prompt'), `基礎練習 ${at + 1} / ${practice.steps.length}`);
+  $('#hint').dataset.move = good ? '' : step.hint;
 }
 
-/** 體感和鍵盤用:送出動作,並讓對應的按鈕也按下去一下。 */
+// ---- 羽球、拳擊:在畫面上滑動。滑出一小段就觸發,不等手指放開;左右手可以同時滑 ----
+const SWIPE = 26, HOLD = 130; // 滑多遠算一次(px)、按住多久算防禦(ms)
+const touches = new Map(); // pointerId → { x, y, pad, box, done, held, timer }
+
+function startSwipe(e, now) {
+  if (touches.has(e.pointerId)) return;
+  try { aimEl.setPointerCapture(e.pointerId); } catch {}
+  const box = aimEl.getBoundingClientRect(), fists = now.layout === 'fists';
+  const t = { x: e.clientX, y: e.clientY, pad: fists && e.clientX < box.left + box.width / 2 ? 'l' : 'r', fists, box, done: false, held: false };
+  if (fists) t.timer = setTimeout(() => { t.held = true; input({ k: 'hold', pad: t.pad, on: true }); }, HOLD);
+  touches.set(e.pointerId, t);
+}
+function moveSwipe(e) {
+  const t = touches.get(e.pointerId), dx = e.clientX - t.x, dy = e.clientY - t.y;
+  if (t.done || Math.hypot(dx, dy) < SWIPE) return;
+  const dir = Math.abs(dx) > Math.abs(dy) ? 'side' : dy < 0 ? 'up' : 'down';
+  act(t, t.fists ? { up: t.held ? 'up' : 'tap', down: 'down', side: slot ? 'right' : 'left' }[dir] : dir === 'side' ? 'tap' : dir);
+  streak(t, dx, dy);
+}
+function endSwipe(id, cancelled) {
+  const t = touches.get(id);
+  if (!t) return;
+  touches.delete(id);
+  if (!t.done && !t.held && !cancelled) act(t, 'tap'); // 點一下也算
+  drop(t);
+}
+/** 放掉防禦。 */
+function drop(t) {
+  clearTimeout(t.timer);
+  if (t.held) input({ k: 'hold', pad: t.pad, on: false });
+  t.held = false;
+}
+function act(t, g) {
+  t.done = used = true;
+  aimEl.classList.add('idle');
+  drop(t);
+  gesture(t.pad, g);
+}
+/** 滑動的回饋:沿著手指方向閃一道光。 */
+function streak(t, dx, dy) {
+  const el = document.createElement('i');
+  el.className = 'streak';
+  el.style.cssText = `left:${t.x - t.box.left}px;top:${t.y - t.box.top}px;rotate:${Math.atan2(dy, dx)}rad`;
+  aimEl.append(el);
+  setTimeout(() => el.remove(), 260);
+}
 function gesture(pad, g) {
   input({ k: 'gesture', pad, g });
   buzz(10);
-  const key = KEYS[state?.game]?.find((k) => k[2] === pad && k[3] === g)?.[0], el = key && $(`[data-key="${key}"]`);
-  if (!el) return;
-  el.classList.add('on');
-  setTimeout(() => el.classList.remove('on'), 90);
 }
 
 // ---- 桌球:球拍跟著手指。finger 為畫面座標 -1..1 ----
@@ -211,13 +274,15 @@ let aim = { x: 0, y: 0 }, myTurn = false, aimSent = 0, touch = null;
 const aimEl = $('#aim');
 aimEl.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (state?.layout === 'paddle') {
+  const now = cur();
+  if (now?.layout === 'swing' || now?.layout === 'fists') return startSwipe(e, now);
+  if (now?.layout === 'paddle') {
     if (finger) return;
     try { aimEl.setPointerCapture(e.pointerId); } catch {}
     used = true;
     aimEl.classList.add('idle');
     moveFinger(e);
-    if (state.serving) { buzz(12); input({ k: 'gesture', pad: 'r', g: 'tap' }); }
+    if (now.serving) { buzz(12); input({ k: 'gesture', pad: 'r', g: 'tap' }); }
     return;
   }
   if (touch || !state?.turn || state.phase !== 'play') return;
@@ -227,7 +292,8 @@ aimEl.addEventListener('pointerdown', (e) => {
   input({ k: 'aim', ...aim });
 });
 aimEl.addEventListener('pointermove', (e) => {
-  if (state?.layout === 'paddle') { if (!finger || finger.id === e.pointerId) moveFinger(e); return; } // 一直按著沒放的手指也認得
+  if (touches.has(e.pointerId)) return moveSwipe(e);
+  if (cur()?.layout === 'paddle') { if (!finger || finger.id === e.pointerId) moveFinger(e); return; } // 一直按著沒放的手指也認得
   const t = touch;
   if (!t || t.id !== e.pointerId) return;
   const box = aimEl.getBoundingClientRect(), k = Math.min(box.width, box.height) * 0.5, lim = (n) => Math.round(Math.max(-1, Math.min(1, n)) * 1000) / 1000;
@@ -251,15 +317,13 @@ function endAim(cancelled) {
   buzz(25);
 }
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  aimEl.addEventListener(type, (e) => { if (finger?.id === e.pointerId) finger = null; if (touch?.id === e.pointerId) endAim(type !== 'pointerup'); });
+  aimEl.addEventListener(type, (e) => { endSwipe(e.pointerId, type !== 'pointerup'); if (finger?.id === e.pointerId) finger = null; if (touch?.id === e.pointerId) endAim(type !== 'pointerup'); });
 }
 
 function release() {
   finger = null;
   endAim(true);
-  if ([...pressed.values()].some((b) => b.dataset.key === 'guard')) input({ k: 'hold', pad: 'l', on: false });
-  for (const b of pressed.values()) b.classList.remove('on');
-  pressed.clear();
+  for (const id of [...touches.keys()]) endSwipe(id, true);
 }
 addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
@@ -278,9 +342,12 @@ async function openView() {
     window.__view = v; // 除錯用
     setText($('#wait'), '');
     requestAnimationFrame(paint);
+    if (wantPractice) startPractice(thenReady);
   } catch (err) {
     console.error(err);
-    setText($('#wait'), '這支手機無法顯示比賽畫面。看大螢幕,按鈕照常使用');
+    setText($('#wait'), '這支手機無法顯示比賽畫面。看大螢幕,在這裡滑動一樣能玩');
+    view.failed = true;
+    if (wantPractice) finishPractice();
   }
 }
 
@@ -292,16 +359,14 @@ function paint(now) {
   const { clientWidth: w, clientHeight: h } = $('#view');
   if (w && h) view.draw(now, { x: 0, y: 0, w, h });
   const g = view.game;
-  const live = state?.phase === 'play', ready = live && view.stage.ready === slot;
-  $('[data-key="swing"]')?.classList.toggle('now', ready);
+  if (practice) { showStep(); if (!practice) return; }
+  $('#hint').hidden = !practice || Boolean(finger) || touches.size > 0;
+  const live = cur()?.phase === 'play', ready = live && view.stage.ready === slot;
   if (g?.id === 'pingpong') {
     if (view.stage.mine) sendPaddle(view.stage.mine.w);
-    if (ready && !ticked) buzz(8); // 圈圈合上,輕震一下
-    ticked = ready;
-    const { next } = g.players[slot];
-    $('[data-key="high"]')?.classList.toggle('now', next === 'lob');
-    $('[data-key="short"]')?.classList.toggle('now', next === 'drop');
   }
+  if (ready && !ticked) buzz(8); // 圈圈合上,輕震一下
+  ticked = ready;
   if (g?.id === 'boxing') {
     const me = g.players[slot], foe = g.players[1 - slot];
     [me.hp, me.st, foe.hp].forEach((n, i) => { bars[i].style.transform = `scaleX(${Math.max(0, n) / 100})`; });
@@ -325,7 +390,7 @@ $('#motion').onclick = async () => {
 
 function onMotion(e) {
   const a = e.acceleration, g = e.accelerationIncludingGravity;
-  if (!a || a.x === null || !g || state?.phase !== 'play' || state.game !== 'badminton') return;
+  if (!a || a.x === null || !g || practice || state?.phase !== 'play' || state.game !== 'badminton') return;
   const force = Math.hypot(a.x, a.y, a.z);
   if (force < 14 || performance.now() - lastSwing < 420) return;
   lastSwing = performance.now();
@@ -338,11 +403,12 @@ function onMotion(e) {
 // ---- 鍵盤:沒有第二支手機時,用電腦開 /play 也能玩 ----
 const KEYMAP = { KeyI: ['r', 'up'], KeyK: ['r', 'down'], KeyJ: ['r', 'left'], KeyL: ['r', 'right'], Space: ['r', 'tap'], KeyF: ['l', 'tap'] };
 function onKey(e) {
-  if ($('#play').hidden || !state || state.layout === 'lobby') return;
+  const now = cur();
+  if ($('#play').hidden || !now || now.layout === 'lobby') return;
   const on = e.type === 'keydown';
   if (e.repeat) return;
   if (on && KEYMAP[e.code]) { e.preventDefault(); gesture(...KEYMAP[e.code]); }
-  if (e.code === 'ShiftLeft' && state.layout === 'fists') input({ k: 'hold', pad: 'l', on });
+  if (e.code === 'ShiftLeft' && now.layout === 'fists') input({ k: 'hold', pad: 'l', on });
 }
 addEventListener('keydown', onKey);
 addEventListener('keyup', onKey);

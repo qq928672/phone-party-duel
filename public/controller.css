@@ -29,24 +29,27 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
 #motion { padding: 9px 12px; font-size: 14px; font-weight: 700; background: #fff; color: var(--ink); }
 
 #lobby { flex: 1; min-height: 0; padding: 16px; display: grid; grid-template-rows: auto auto 1fr minmax(84px, 1fr); gap: 14px; }
-#games { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+#games { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 #games button { padding: 16px 4px; font-size: 22px; font-weight: 800; background: var(--deep); color: #fff; }
 #games button[aria-pressed="true"] { background: #fff; color: var(--ink); }
 #cpu { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 8px; align-items: center; font-weight: 700; }
 #cpu button { padding: 12px 4px; font-weight: 700; background: var(--deep); color: #fff; }
 #cpu button[aria-pressed="true"] { background: #fff; color: var(--ink); }
 #howto { grid-row: 3; font-size: 17px; line-height: 1.65; white-space: pre-line; align-self: center; overflow: auto; max-height: 100%; }
-#ready { grid-row: 4; font-size: 34px; font-weight: 900; background: #F5C945; color: var(--ink); }
+#go { grid-row: 4; display: flex; gap: 10px; }
+#drill { flex: 0 0 auto; padding: 0 18px; font-size: 18px; font-weight: 800; background: var(--deep); color: #fff; }
+#ready { flex: 1; font-size: 34px; font-weight: 900; background: #F5C945; color: var(--ink); }
 #ready[aria-pressed="true"] { background: var(--deep); color: #fff; font-size: 22px; }
 @media (orientation: landscape) and (max-height: 520px) {
   #lobby { grid-template: auto auto 1fr / 1fr 40%; }
-  #ready { grid-area: 1 / 2 / 4 / 3; }
+  #go { grid-area: 1 / 2 / 4 / 3; flex-direction: column; }
+  #drill { padding: 14px; }
   #games button { padding: 12px 4px; }
 }
 
 #howto b { display: block; font-size: clamp(24px, 7vw, 34px); font-weight: 900; line-height: 1.3; margin-bottom: 8px; }
 
-/* 比賽:上面是自己視角的畫面,下面是按鈕;橫拿時按鈕疊在畫面兩側 */
+/* 比賽:整個畫面都是自己的視角,直接在上面滑動 */
 #match { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0C0D12; position: relative; }
 #screen { flex: 1; min-height: 0; position: relative; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -63,23 +66,36 @@ header { display: flex; align-items: center; gap: 12px; min-height: 52px; paddin
 #vitals u { display: block; height: 100%; background: #F5C945; transform-origin: left; transition: transform .1s linear; }
 #vitals .st u { background: #7FD8FF; }
 
-#keys { flex: 0 0 auto; height: min(25vh, 210px); height: min(25dvh, 210px); display: grid; gap: 14px 12px; padding: 12px 14px 18px; background: #23262F; border-top: 2px solid #3A3F4C; }
-#keys:is([data-game="pingpong"], [data-game="badminton"]) { grid-template: "high short swing" 1fr / 1fr 1fr 1.7fr; height: min(17vh, 140px); height: min(17dvh, 140px); }
-#keys[data-game="pingpong"] { grid-template: "high short" 1fr / 1fr 1fr; height: min(11vh, 88px); height: min(11dvh, 88px); }
-#keys[data-game="boxing"] { grid-template: "guard dodge belly heavy" 1fr "left left right right" 1.3fr / 1fr 1fr 1fr 1fr; }
-.key { --face: #ECEEF2; --side: #9298A6; min-width: 0; padding: 4px; font-size: clamp(16px, 4.4vw, 21px); font-weight: 900; color: var(--ink); background: var(--face); border-radius: 16px;
-  box-shadow: inset 0 2px 0 rgba(255,255,255,.65), 0 7px 0 var(--side), 0 10px 10px rgba(0,0,0,.5); touch-action: none; transition: transform .05s, box-shadow .05s; }
-.key.big { --face: #F5C945; --side: #A97C0B; font-size: clamp(24px, 7.4vw, 34px); border-radius: 20px; }
-.key[data-key="guard"] { --face: #7FD8FF; --side: #2F7FA6; }
-.key.now { --face: #fff; box-shadow: inset 0 2px 0 #fff, 0 7px 0 var(--side), 0 0 0 6px rgba(255,255,255,.55); }
-.key.on { transform: translateY(5px); box-shadow: inset 0 2px 5px rgba(0,0,0,.28), 0 2px 0 var(--side), 0 3px 4px rgba(0,0,0,.5); }
+#aim[data-layout="fists"]::before { content: ""; position: absolute; inset: 62% auto 0 50%; border-left: 2px dashed rgba(255,255,255,.35); }
+.streak { position: absolute; width: 120px; height: 12px; margin-top: -6px; border-radius: 6px; pointer-events: none; transform-origin: 0 50%; background: linear-gradient(90deg, transparent, #fff); animation: streak .25s ease-out forwards; }
+@keyframes streak { from { transform: scaleX(.3); opacity: .9; } to { transform: scaleX(1); opacity: 0; } }
+
+/* 基礎練習 */
+#coach { position: absolute; inset: 14px 14px auto; display: grid; justify-items: center; gap: 12px; padding: 14px 16px; background: rgba(12,13,18,.82); border-radius: 14px; pointer-events: none; text-align: center; }
+#coach b { font-size: clamp(20px, 5.6vw, 28px); font-weight: 900; line-height: 1.35; white-space: pre-line; }
+#coach.good b { color: #7DFF9B; }
+#coach ol { list-style: none; padding: 0; display: flex; gap: 10px; }
+#coach li { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; }
+#coach li.done { background: #7DFF9B; border-color: #7DFF9B; }
+#skip { padding: 9px 12px; font-size: 15px; font-weight: 700; background: #fff; color: var(--ink); }
+#hint { position: absolute; left: 50%; bottom: 17%; width: 54px; height: 54px; margin-left: -27px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 0 8px rgba(255,255,255,.25); pointer-events: none; }
+#hint:is([data-move=""], :not([data-move])) { display: none; }
+#hint[data-move="up"] { animation: hint-up 1.3s ease-in-out infinite; }
+#hint[data-move="down"] { animation: hint-down 1.3s ease-in-out infinite; }
+#hint[data-move="side"] { animation: hint-side 1.8s ease-in-out infinite; }
+#hint[data-move="tap"] { animation: hint-tap 1.2s ease-in-out infinite; }
+#hint[data-move="hold"] { animation: hint-hold 2s ease-in-out infinite; }
+#hint[data-move="charge"] { animation: hint-charge 2s ease-in-out infinite; }
+@keyframes hint-up { 0% { transform: translateY(40px); opacity: 0; } 25% { transform: translateY(40px); opacity: 1; } 65% { transform: translateY(-60px); opacity: 1; } 100% { transform: translateY(-60px); opacity: 0; } }
+@keyframes hint-down { 0% { transform: translateY(-60px); opacity: 0; } 25% { transform: translateY(-60px); opacity: 1; } 65% { transform: translateY(40px); opacity: 1; } 100% { transform: translateY(40px); opacity: 0; } }
+@keyframes hint-side { 0%, 100% { transform: translateX(-70px); } 50% { transform: translateX(70px); } }
+@keyframes hint-tap { 0%, 100% { transform: scale(1.25); opacity: .5; } 50% { transform: scale(.85); opacity: 1; } }
+@keyframes hint-hold { 0% { transform: scale(1.3); opacity: 0; } 20%, 80% { transform: scale(.85); opacity: 1; } 100% { transform: scale(1.3); opacity: 0; } }
+@keyframes hint-charge { 0% { transform: translateY(40px) scale(1.3); opacity: 0; } 15%, 60% { transform: translateY(40px) scale(.85); opacity: 1; } 80% { transform: translateY(-60px); opacity: 1; } 100% { transform: translateY(-60px); opacity: 0; } }
 
 @media (orientation: landscape) {
   header { min-height: 42px; padding: 4px 16px; }
-  #keys, #keys:is([data-game="pingpong"], [data-game="badminton"]) { position: absolute; inset: auto 0 0; height: min(44%, 170px); background: none; border: 0; pointer-events: none; padding: 0 16px 16px; gap: 12px 10px; }
-  #keys:is([data-game="pingpong"], [data-game="badminton"]) { grid-template: "high . swing" 1fr "short . swing" 1fr / 92px 1fr 124px; }
-  #keys[data-game="pingpong"] { grid-template: "high ." 1fr "short ." 1fr / 92px 1fr; }
-  #keys[data-game="boxing"] { grid-template: "guard dodge . belly heavy" 1fr "left left . right right" 1.15fr / 72px 72px 1fr 72px 72px; }
-  .key { pointer-events: auto; font-size: clamp(14px, 4.2vh, 19px); }
-  .key.big { font-size: clamp(22px, 7vh, 32px); }
+  #coach { inset: 8px 14px auto; grid-auto-flow: column; justify-content: center; align-items: center; gap: 18px; padding: 7px 14px; } /* 橫拿時壓成一列,不擋球桌 */
+  #coach b { font-size: 19px; }
+  #hint { bottom: 12%; }
 }

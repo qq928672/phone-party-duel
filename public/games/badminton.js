@@ -1,9 +1,10 @@
-// 羽球:自動跑位,按一下就揮拍,起跳與殺球自動判斷。單位為公尺,側視圖 (x 左右, z 高度)。
+// 羽球:自動跑位,滑一下就揮拍(早一點滑也行,球到了才揮),起跳與殺球自動判斷。單位為公尺,側視圖 (x 左右, z 高度)。
 export const COURT = { half: 4.5, net: 1.55 };
 const TARGET = 7;
 const G = 9, VT = 6, DRAG = G / (VT * VT); // 羽球阻力大,終端速度低
 const RUN = 4.8, JUMP = 4.3, FALL = 11;
 const REACH = 1.05, SWING_ON = 0.22, SWING_CD = 0.36;
+const EARLY = 0.8; // 提早滑的寬限:先記著,球進到打得到的範圍才揮
 const BEHIND = 0.3; // 球飛到身後超過這個距離就打不到
 const STEP = 1 / 120;
 
@@ -73,7 +74,7 @@ export class Badminton {
     this.score = [0, 0];
     this.winner = null;
     this.events = [];
-    this.players = [0, 1].map(() => ({ x: 0, y: 0, vy: 0, mx: 0, auto: true, swing: 9, kind: 'drive', gesture: 'tap', cd: 0, live: false, run: 0 }));
+    this.players = [0, 1].map(() => ({ x: 0, y: 0, vy: 0, mx: 0, auto: true, swing: 9, kind: 'drive', gesture: 'tap', cd: 0, live: false, run: 0, want: null, wait: 0 }));
     this.startServe(0);
   }
 
@@ -86,7 +87,7 @@ export class Badminton {
     this.last = null;
     this.landing = null;
     this.players.forEach((p, i) => {
-      Object.assign(p, { x: this.side(i) * (i === slot ? 1.9 : 2.5), y: 0, vy: 0, live: false });
+      Object.assign(p, { x: this.side(i) * (i === slot ? 1.9 : 2.5), y: 0, vy: 0, live: false, want: null });
     });
     this.shuttle = { x: 0, z: 0, vx: 0, vz: 0 };
     this.holdShuttle();
@@ -102,18 +103,37 @@ export class Badminton {
     if (d.k === 'stick') { p.mx = d.x; p.auto = false; } // 電腦選手自己控制跑位
     if (d.k !== 'gesture' || p.cd > 0 || this.state === 'point') return;
     if (this.state === 'serve' && slot !== this.server) return;
+    if (this.coming(slot) && !this.reachable(slot) && !this.jumpable(slot)) { p.want = d.g; p.wait = EARLY; return; }
+    this.swing(slot, d.g);
+  }
+
+  /** 球正飛過來,還沒飛過頭。 */
+  coming(slot) {
+    const s = this.side(slot);
+    return this.state === 'rally' && this.last !== slot && (this.shuttle.x - this.players[slot].x) * s < BEHIND;
+  }
+
+  /** 站著搆不到,跳起來打得到。 */
+  jumpable(slot) {
+    const p = this.players[slot], b = this.shuttle, up = b.z - p.y;
+    return this.last !== slot && p.y === 0 && up > 2.35 && up < 3.7 && b.vz < 0 && Math.abs(b.x - p.x) < 1.1;
+  }
+
+  swing(slot, g) {
+    const p = this.players[slot];
+    p.want = null;
+    p.early = false;
     p.cd = SWING_CD;
     p.swing = 0;
-    p.gesture = d.g;
-    p.kind = d.g === 'up' ? 'clear' : d.g === 'down' ? 'smash' : 'drive';
+    p.gesture = g;
+    p.kind = g === 'up' ? 'clear' : g === 'down' ? 'smash' : 'drive';
     if (this.state === 'serve') {
       this.state = 'rally';
-      this.launch(slot, d.g === 'up' ? 'clear' : 'serve', 1);
+      this.launch(slot, g === 'up' ? 'clear' : 'serve', 1);
       this.events.push({ e: 'hit', slot, x: this.shuttle.x, z: this.shuttle.z, text: '' });
     } else {
       p.live = true;
-      const b = this.shuttle, up = b.z - p.y; // 球在頭頂搆不到:自動起跳
-      if (this.last !== slot && d.g !== 'up' && p.y === 0 && up > 2.35 && up < 3.7 && b.vz < 0 && Math.abs(b.x - p.x) < 1.1) p.vy = JUMP;
+      if (g !== 'up' && this.jumpable(slot)) p.vy = JUMP; // 球在頭頂搆不到:自動起跳
     }
   }
 
@@ -172,11 +192,16 @@ export class Badminton {
         p.y += p.vy * dt;
         if (p.y <= 0) { p.y = 0; p.vy = 0; }
       }
+      if (p.want) { // 提早滑的:等球到了再揮
+        p.wait -= dt;
+        if (!this.coming(slot)) p.want = null;
+        else if (this.reachable(slot) || (p.want !== 'up' && this.jumpable(slot)) || p.wait <= 0) { this.swing(slot, p.want); p.early = p.wait <= 0; }
+      }
       if (p.live) {
         if (this.state === 'rally') this.tryHit(slot);
         if (p.live && p.swing > SWING_ON + (p.y > 0 ? 0.16 : 0)) {
           p.live = false;
-          this.events.push({ e: 'whiff', slot, x: p.x, z: p.y + 2.1, text: '' });
+          this.events.push({ e: 'whiff', slot, x: p.x, z: p.y + 2.1, text: p.early ? '太早了' : '' });
         }
       }
     });
@@ -208,7 +233,7 @@ export class Badminton {
   }
 
   prompt(slot) {
-    if (this.state === 'serve') return slot === this.server ? '換你發球,按「揮拍」' : '對手發球,準備';
-    return '球一靠近就按';
+    if (this.state === 'serve') return slot === this.server ? '換你發球,滑一下' : '對手發球,準備';
+    return '球靠近時滑一下';
   }
 }
